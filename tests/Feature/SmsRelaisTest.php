@@ -538,6 +538,46 @@ class SmsRelaisTest extends TestCase
         $this->actingAs($agent)->get('/sms-recus')->assertSee('Numero inconnu');
     }
 
+    public function test_export_excel_des_sms(): void
+    {
+        $agent = User::factory()->create(['username' => 'agent', 'role' => 'agent_saisie', 'tete_de_pont_id' => $this->t1->id]);
+        \App\Models\Pdv::create(['numero' => '75023009', 'responsable' => 'Awa Traoré', 'actif' => true]);
+        $this->envoyer($this->sms(['expediteur' => '+22375023009', 'message' => 'Retour 50.000 PDV connu & <ok>', 'recu_le' => '2026-11-30T09:58:00Z']), $this->jeton1);
+        $this->envoyer($this->sms(['expediteur' => '+22399999999', 'message' => 'Numero inconnu', 'recu_le' => '2026-11-30T09:57:00Z']), $this->jeton1);
+        $this->envoyer($this->sms(['message' => 'SMS de la veille', 'recu_le' => '2026-11-29T09:00:00Z']), $this->jeton1);
+        $this->envoyer($this->sms(['message' => 'Autre tete de pont']), $this->jeton2);
+
+        $this->actingAs($agent)->get('/sms-recus')->assertSee(route('sms.export'), false);
+
+        $lire = function (string $url) use ($agent) {
+            $rep = $this->actingAs($agent)->get($url)->assertOk();
+            $this->assertStringContainsString('.xlsx', $rep->headers->get('content-disposition'));
+            $zip = new \ZipArchive();
+            $zip->open($rep->baseResponse->getFile()->getPathname());
+            $feuille = $zip->getFromName('xl/worksheets/sheet1.xml');
+            $zip->close();
+            $this->assertNotFalse(simplexml_load_string($feuille), 'XML de la feuille valide');
+            return $feuille;
+        };
+
+        // Journée du 30 : SMS de l'annuaire seulement, avec le contact ; ni la veille, ni l'autre tête de pont
+        $f = $lire('/sms-recus/export?du=2026-11-30&au=2026-11-30');
+        $this->assertStringContainsString('Retour 50.000 PDV connu &amp; &lt;ok&gt;', $f);
+        $this->assertStringContainsString('Awa Traoré', $f);
+        $this->assertStringContainsString('+22375023009', $f);
+        $this->assertStringNotContainsString('Numero inconnu', $f);
+        $this->assertStringNotContainsString('SMS de la veille', $f);
+        $this->assertStringNotContainsString('Autre tete de pont', $f);
+
+        // Période de deux jours, numéros hors annuaire inclus, recherche appliquée
+        $f = $lire('/sms-recus/export?du=2026-11-29&au=2026-11-30&tous=1');
+        $this->assertStringContainsString('Numero inconnu', $f);
+        $this->assertStringContainsString('SMS de la veille', $f);
+        $f = $lire('/sms-recus/export?du=2026-11-29&au=2026-11-30&tous=1&q=inconnu');
+        $this->assertStringContainsString('Numero inconnu', $f);
+        $this->assertStringNotContainsString('SMS de la veille', $f);
+    }
+
     public function test_import_annuaire_une_colonne_par_commercial(): void
     {
         $admin = User::factory()->create(['username' => 'admin', 'role' => 'admin']);

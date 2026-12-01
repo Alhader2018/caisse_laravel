@@ -40,7 +40,11 @@
             <button type="button" class="tab-btn" data-rec-tab="matched">Rapprochées</button>
             <button type="button" class="tab-btn" data-rec-tab="sms">SMS ↔ relevé</button>
             <button type="button" class="tab-btn" data-rec-tab="recus_sans_sms">Réceptions sans SMS</button>
+            <button type="button" class="tab-btn tab-audit" data-rec-tab="audit">Audit retours PDV</button>
         </div>
+
+        {{-- Audit des retours par PDV : chiffres clés, filtres et export (rempli par rapprochement.js) --}}
+        <div id="auditBox" class="hidden" style="margin-bottom:10px"></div>
 
         <div class="table-wrap">
             <table>
@@ -54,6 +58,11 @@
     .col-controls { align-self:center; }
     .col-controls > summary { cursor:pointer; font-size:14px; color:var(--text-muted); }
     .col-controls[open] > summary { color:var(--text); font-weight:600; }
+    .tab-audit { font-weight:700; }
+    .audit-carte { text-align:left; font:inherit; cursor:pointer; border:1px solid var(--border); background:var(--surface); }
+    .audit-carte.actif { outline:2px solid var(--primary); }
+    .audit-detail { margin:6px 0 0; padding-left:16px; font-size:13px; }
+    .audit-detail li { margin-bottom:4px; }
 </style>
 @endsection
 
@@ -64,9 +73,10 @@ window.RAPPRO = {
   saisieUrl: @json(route('saisie')),
   reclamationUrl: @json(route('reclamations')),
   pdvLookupUrl: @json(route('pdvs.lookup')),
+  smsUrl: @json(route('rapprochement.sms')),
   journee: @json($journee),
 };
 </script>
 <script src="{{ asset('js/sms-analyse.js') }}?v=1"></script>
-<script type="module" src="{{ asset('js/rapprochement.js') }}?v=32"></script>
+<script type="module" src="{{ asset('js/rapprochement.js') }}?v=33"></script>
 @endpush

@@ -76,7 +76,7 @@ class MainActivity : Activity() {
             }
         }
         bouton(colonne, "Renvoyer la file d'attente maintenant") { envoyerMaintenant() }
-        bouton(colonne, "Envoyer les SMS des dernières heures") { rattraper() }
+        bouton(colonne, "Renvoyer des SMS déjà reçus (heures ou date précise)") { rattraper() }
         bouton(colonne, "Ne pas mettre l'application en veille (batterie)") {
             try {
                 startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
@@ -141,7 +141,7 @@ class MainActivity : Activity() {
         }
     }
 
-    /** « Envoyer les SMS des dernières heures » : relit la boîte de réception (permission « Lire les SMS »). */
+    /** Renvoi des SMS déjà reçus (dernières heures ou date précise) : relit la boîte de réception (permission « Lire les SMS »). */
     private fun rattraper() {
         if (!reglages.estConfigure) {
             Toast.makeText(this, "Importez d'abord le fichier de configuration.", Toast.LENGTH_LONG).show()
@@ -156,22 +156,45 @@ class MainActivity : Activity() {
 
     private fun choisirDuree() {
         val heures = intArrayOf(1, 3, 6, 12, 24)
-        val libelles = heures.map { if (it == 1) "La dernière heure" else "Les $it dernières heures" }.toTypedArray()
+        val libelles = (heures.map { if (it == 1) "La dernière heure" else "Les $it dernières heures" } + "Une date précise (journée entière)…").toTypedArray()
         android.app.AlertDialog.Builder(this)
             .setTitle("Envoyer à la caisse les SMS reçus pendant…")
-            .setItems(libelles) { _, i -> lancerRattrapage(heures[i]) }
+            .setItems(libelles) { _, i ->
+                if (i < heures.size) lancerRattrapage("des " + heures[i] + " dernière(s) heure(s)") { Rattrapage.mettreEnFile(applicationContext, heures[i]) }
+                else choisirDate()
+            }
             .setNegativeButton("Annuler", null)
             .show()
     }
 
-    private fun lancerRattrapage(heures: Int) {
-        etat.text = "Lecture des SMS des $heures dernière(s) heure(s)…"
+    /** Calendrier : la journée choisie (00:00 à 23:59) est relue dans la boîte de réception et envoyée à la caisse. */
+    private fun choisirDate() {
+        val aujourdhui = java.util.Calendar.getInstance()
+        android.app.DatePickerDialog(this, { _, annee, mois, jour ->
+            val libelle = String.format(Locale.FRANCE, "du %02d/%02d/%04d", jour, mois + 1, annee)
+            android.app.AlertDialog.Builder(this)
+                .setTitle("Envoyer les SMS $libelle ?")
+                .setMessage("Tous les SMS de cette journée (expéditeurs autorisés) sont relus dans le téléphone et envoyés à la caisse. " +
+                    "Ceux qu'elle a déjà reçus ne seront pas dupliqués.")
+                .setPositiveButton("Envoyer") { _, _ -> lancerRattrapage(libelle) { Rattrapage.mettreEnFileJour(applicationContext, annee, mois, jour) } }
+                .setNegativeButton("Annuler", null)
+                .show()
+        }, aujourdhui.get(java.util.Calendar.YEAR), aujourdhui.get(java.util.Calendar.MONTH), aujourdhui.get(java.util.Calendar.DAY_OF_MONTH)).apply {
+            datePicker.maxDate = aujourdhui.timeInMillis   // pas de date future
+            setTitle("Date des SMS à envoyer")
+        }.show()
+    }
+
+    private fun lancerRattrapage(periode: String, lecture: () -> Rattrapage.Bilan) {
+        etat.text = "Lecture des SMS $periode…"
         Thread {
             val message = try {
-                val b = Rattrapage.mettreEnFile(applicationContext, heures)
-                if (b.trouves == 0) "Aucun SMS reçu sur cette période."
-                else "${b.trouves} SMS trouvé(s) : ${b.ajoutes} envoyé(s) à la caisse" +
+                val b = lecture()
+                if (b.trouves == 0) "Aucun SMS reçu $periode dans ce téléphone."
+                else "${b.trouves} SMS trouvé(s) $periode : ${b.ajoutes} envoyé(s) à la caisse" +
+                    (if (b.dejaEnFile > 0) ", ${b.dejaEnFile} déjà en attente d'envoi" else "") +
                     (if (b.ignores > 0) ", ${b.ignores} ignoré(s) (expéditeur non autorisé)" else "") +
+                    (if (b.fileePleine > 0) ". ⚠ ${b.fileePleine} non ajouté(s) : file d'attente pleine, relancez une fois la file envoyée" else "") +
                     ". Ceux déjà reçus par la caisse ne seront pas dupliqués."
             } catch (e: Exception) {
                 "Lecture des SMS impossible (" + e.javaClass.simpleName + ")."

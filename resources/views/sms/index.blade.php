@@ -12,6 +12,9 @@
 <style>
     .sms-toolbar { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:14px; }
     .sms-toolbar input[type=search] { max-width:280px; }
+    .sms-export { margin-top:-6px; padding:8px 12px; border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--surface); font-size:14px; }
+    .sms-export label { display:inline-flex; align-items:center; gap:6px; margin:0; }
+    .sms-export input[type=date] { width:auto; }
     .sms-list { display:flex; flex-direction:column; gap:8px; }
     .sms-item { display:grid; grid-template-columns:96px 1fr; gap:14px; align-items:start; padding:12px 14px; border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--surface); }
     .sms-item.recent { background:var(--primary-soft); border-color:var(--primary); border-left:5px solid var(--primary); }
@@ -30,6 +33,16 @@
         @if ($tous)<input type="hidden" name="tous" value="1">@endif
         <button type="submit" class="btn btn-sm btn-primary">Filtrer</button>
         @if ($q !== '' || !$estAujourdhui)<a class="btn btn-sm" href="{{ route('sms') }}">Aujourd'hui</a>@endif
+    </form>
+    {{-- Export Excel : période au choix, avec la recherche et le filtre « annuaire » de la page --}}
+    <form method="get" action="{{ route('sms.export') }}" class="sms-toolbar sms-export no-print">
+        <strong style="font-size:14px">Exporter en Excel</strong>
+        <label>du <input name="du" type="date" value="{{ $date }}" max="{{ now()->toDateString() }}" required></label>
+        <label>au <input name="au" type="date" value="{{ $date }}" max="{{ now()->toDateString() }}" required></label>
+        @if ($q !== '')<input type="hidden" name="q" value="{{ $q }}">@endif
+        <label class="sms-export-tous"><input type="checkbox" name="tous" value="1" @checked($tous)> Inclure les numéros hors annuaire</label>
+        <button type="submit" class="btn btn-sm">⬇ Télécharger (.xlsx)</button>
+        @if ($q !== '')<span class="hint" style="margin:0">Recherche « {{ $q }} » appliquée</span>@endif
     </form>
     <div id="smsZone">
         <div class="section-header">

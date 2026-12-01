@@ -39,7 +39,7 @@ class RapprochementController extends Controller
             ->whereBetween('recu_le', [$journee . ' 00:00:00', $journee . ' 23:59:59'])
             ->orderBy('recu_le')->limit(3000)->get()
             ->filter(fn (SmsRecu $s) => $s->estDeLAnnuaire())
-            ->map(fn (SmsRecu $s) => ['id' => $s->id, 'heure' => $s->recu_le->format('H:i:s'), 'expediteur' => $s->expediteur, 'message' => $s->message])
+            ->map(fn (SmsRecu $s) => self::smsJson($s))
             ->values();
 
         return response()->json([
@@ -53,5 +53,36 @@ class RapprochementController extends Controller
                 'reference_op' => $o->reference_op, 'statut' => $o->statut, 'label' => $o->shortLabel(),
             ])->values(),
         ]);
+    }
+
+    /**
+     * SMS des numéros de l'annuaire sur la période du relevé chargé (31 jours au plus) :
+     * audit des retours PDV, fait uniquement à partir des SMS et du relevé de l'opérateur.
+     */
+    public function sms(Request $request)
+    {
+        $tdp = Context::tdp($request->user());
+        $date = fn ($v) => is_string($v) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $v) && strtotime($v) ? $v : null;
+        $du = $date($request->query('du')) ?? now()->toDateString();
+        $au = $date($request->query('au')) ?? $du;
+        if ($au < $du) {
+            [$du, $au] = [$au, $du];
+        }
+        $au = min($au, date('Y-m-d', strtotime($du . ' +30 days')));
+
+        $sms = SmsRecu::where('tete_de_pont_id', $tdp?->id ?? 0)
+            ->whereBetween('recu_le', [$du . ' 00:00:00', $au . ' 23:59:59'])
+            ->orderBy('recu_le')->limit(20000)->get()
+            ->filter(fn (SmsRecu $s) => $s->estDeLAnnuaire())
+            ->map(fn (SmsRecu $s) => self::smsJson($s))
+            ->values();
+
+        return response()->json(['du' => $du, 'au' => $au, 'sms' => $sms]);
+    }
+
+    private static function smsJson(SmsRecu $s): array
+    {
+        return ['id' => $s->id, 'date' => $s->recu_le->format('Y-m-d'), 'heure' => $s->recu_le->format('H:i:s'),
+            'expediteur' => $s->expediteur, 'message' => $s->message];
     }
 }

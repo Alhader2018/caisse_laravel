@@ -617,6 +617,15 @@ class CaisseTest extends TestCase
             ->assertJsonPath('tdpNumeros', ['70000001', '70000002']);
         $this->actingAs($this->admin)->get(route('rapprochement'))->assertOk()
             ->assertSee('js/sms-analyse.js', false)->assertSee('SMS ↔ relevé')->assertSee('.xls,.xlsx', false);
+
+        // Audit des retours PDV : SMS de toute la période du relevé (plusieurs jours), avec leur date
+        $this->actingAs($this->admin)->withSession(['ctx_tdp_id' => $this->t1->id])
+            ->getJson(route('rapprochement.sms', ['du' => '2026-11-28', 'au' => '2026-11-29']))->assertOk()
+            ->assertJsonCount(2, 'sms')
+            ->assertJsonPath('sms.0.date', '2026-11-28')->assertJsonPath('sms.0.message', 'Autre journee')
+            ->assertJsonPath('sms.1.date', '2026-11-29');
+        $this->actingAs($this->tdp)->get(route('rapprochement'))->assertSee('Audit retours PDV')->assertSee('rapprochement\/sms.json', false);
+        $this->actingAs($this->agent)->getJson(route('rapprochement.sms'))->assertForbidden();
     }
 
     public function test_montant_en_milliers_doit_etre_confirme(): void

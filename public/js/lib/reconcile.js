@@ -381,6 +381,141 @@ export function reconcileSms(smsProps, operatorRows) {
   return { confirmes, milliers, introuvables, sansMontant, recusSansSms };
 }
 
+/* ==================== Audit des retours par PDV (SMS ↔ relevé opérateur uniquement) ==================== */
+
+/** Jour (« 30/11/2026 » ou « 2026-11-30 ») + heure → secondes depuis 1970, ou null. */
+function horodatage(date, heure) {
+  const d = String(date || '').trim();
+  let j = null;
+  let m = /^(\d{4})-(\d{2})-(\d{2})/.exec(d);
+  if (m) j = Date.UTC(+m[1], +m[2] - 1, +m[3]);
+  else if ((m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})/.exec(d))) j = Date.UTC(+m[3], +m[2] - 1, +m[1]);
+  const s = enSecondes(heure);
+  return j === null || s === null ? null : j / 1000 + s;
+}
+
+export const AUDIT_STATUTS = {
+  annonce_non_recu: 'Retour annoncé, absent du relevé',
+  milliers: 'Montant écrit en milliers',
+  sans_retour: 'UV reçues, aucun retour',
+  non_annonce: 'Retour sans SMS',
+  concordant: 'Concordant',
+};
+
+/**
+ * Pour chaque PDV : UV envoyées par la tête de pont (débits du relevé), UV rendues (crédits du relevé)
+ * et retours annoncés par SMS. Chaque SMS de retour est cherché dans le relevé : même PDV, même montant
+ * (ou × 1 000 : « Retour 50 » pour 50 000), réception d'UV la plus proche dans le temps (48 h au plus).
+ * Un SMS sans le mot « retour » compte comme retour seulement s'il correspond à une réception du relevé
+ * (sinon c'est souvent une demande d'UV). Aucune donnée de la caisse n'est utilisée.
+ *
+ * @param smsProps [{smsId, date:'AAAA-MM-JJ', heure, expediteur, message, pdv, montant, retour}]
+ * @param operatorRows lignes de parseOrangeReleve (date « JJ/MM/AAAA », heureSec, pdv, montant, sens)
+ * @param opts {pdvs: Set<string>} PDV de l'annuaire (vide = tous les numéros), {exclus: Set<string>} têtes de pont, compte du relevé
+ */
+export function auditRetoursPdv(smsProps, operatorRows, opts = {}) {
+  const pdvs = opts.pdvs || new Set();
+  const exclus = opts.exclus || new Set();
+  const estPdv = (n) => !!n && !exclus.has(n) && (pdvs.size === 0 || pdvs.has(n));
+  const FENETRE = 48 * 3600;
+
+  const ops = [];
+  const horsPdv = { nb: 0, envoye: 0, recu: 0, numeros: new Set() };
+  operatorRows.forEach((r) => {
+    const pdv = normPdv(r.pdv).slice(-8);
+    if (!estPdv(pdv)) {
+      if (pdv && !exclus.has(pdv)) {
+        horsPdv.nb++; horsPdv.numeros.add(pdv);
+        if (r.sens === 'debit') horsPdv.envoye += r.montant; else horsPdv.recu += r.montant;
+      }
+      return;
+    }
+    ops.push({ ...r, pdv, t: horodatage(r.date, r.heureSec || r.heure) });
+  });
+
+  const fiches = new Map();
+  const fiche = (pdv) => {
+    if (!fiches.has(pdv)) {
+      fiches.set(pdv, { pdv, envoye: 0, nbEnvois: 0, recu: 0, nbRetours: 0, annonce: 0, sms: [], retoursSansSms: [] });
+    }
+    return fiches.get(pdv);
+  };
+  ops.forEach((o) => {
+    const f = fiche(o.pdv);
+    if (o.sens === 'debit') { f.envoye += o.montant; f.nbEnvois++; } else { f.recu += o.montant; f.nbRetours++; }
+  });
+
+  const used = new Set();
+  const chercher = (p, montant) => {
+    let best = null;
+    ops.forEach((o, idx) => {
+      if (used.has(idx) || o.sens !== 'credit' || o.pdv !== p.pdv || o.montant !== montant) return;
+      const ecart = p.t !== null && o.t !== null ? Math.abs(o.t - p.t) : 0;
+      if (ecart > FENETRE) return;
+      if (!best || ecart < best.ecart) best = { idx, o, ecart };
+    });
+    return best;
+  };
+
+  const candidats = smsProps
+    .filter((p) => p.pdv && p.montant && estPdv(p.pdv))
+    .map((p) => ({ ...p, t: horodatage(p.date, p.heure) }))
+    // SMS « retour » d'abord (ils ont priorité sur les transactions), puis dans l'ordre d'arrivée
+    .sort((a, b) => (b.retour ? 1 : 0) - (a.retour ? 1 : 0) || (a.t ?? 0) - (b.t ?? 0));
+  let smsIgnores = 0;
+
+  for (const p of candidats) {
+    let m = chercher(p, p.montant);
+    let etat = 'confirme';
+    if (!m && p.montant < 1000000) { m = chercher(p, p.montant * 1000); etat = 'milliers'; }
+    if (!m) {
+      if (!p.retour) { smsIgnores++; continue; }      // demande d'UV ou autre message, pas un retour
+      etat = 'introuvable';
+    } else {
+      used.add(m.idx);
+    }
+    const f = fiche(p.pdv);
+    f.annonce += p.montant;
+    f.sms.push({ sms: p, etat, operation: m ? m.o : null, ecartMin: m ? Math.round(m.ecart / 60) : null,
+      oublie: etat === 'milliers' ? m.o.montant - p.montant : 0 });
+  }
+  ops.forEach((o, idx) => { if (o.sens === 'credit' && !used.has(idx)) fiche(o.pdv).retoursSansSms.push(o); });
+
+  const lignes = [...fiches.values()].map((f) => {
+    const introuvables = f.sms.filter((s) => s.etat === 'introuvable');
+    const milliers = f.sms.filter((s) => s.etat === 'milliers');
+    let statut = 'concordant';
+    if (introuvables.length) statut = 'annonce_non_recu';
+    else if (milliers.length) statut = 'milliers';
+    else if (f.envoye > 0 && f.recu === 0) statut = 'sans_retour';
+    else if (f.retoursSansSms.length) statut = 'non_annonce';
+    return {
+      ...f,
+      statut,
+      solde: f.envoye - f.recu,                                   // UV envoyées non rendues sur la période
+      nonRecu: introuvables.reduce((s, x) => s + x.sms.montant, 0),
+      oublieMilliers: milliers.reduce((s, x) => s + x.oublie, 0),
+      sansSms: f.retoursSansSms.reduce((s, o) => s + o.montant, 0),
+    };
+  });
+  const ordre = Object.keys(AUDIT_STATUTS);
+  lignes.sort((a, b) => ordre.indexOf(a.statut) - ordre.indexOf(b.statut) || b.solde - a.solde);
+
+  const somme = (k, statut) => lignes.filter((l) => !statut || l.statut === statut).reduce((s, l) => s + l[k], 0);
+  const nb = Object.fromEntries(ordre.map((k) => [k, lignes.filter((l) => l.statut === k).length]));
+  return {
+    lignes,
+    totaux: {
+      pdv: lignes.length, nb,
+      envoye: somme('envoye'), recu: somme('recu'),
+      nonRecu: somme('nonRecu'), oublieMilliers: somme('oublieMilliers'), sansSms: somme('sansSms'),
+      envoyeSansRetour: somme('envoye', 'sans_retour'),
+      smsRetour: lignes.reduce((s, l) => s + l.sms.length, 0), smsIgnores,
+    },
+    horsPdv: { ...horsPdv, numeros: [...horsPdv.numeros] },
+  };
+}
+
 const UV_OP_TYPES = new Set(['achat_uv', 'retour_uv', 'annulation_uv', 'appro_uv', 'envoi_uv']);
 
 function hammingDistance8(a, b) {

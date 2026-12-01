@@ -52,7 +52,7 @@ class SmsRelaisController extends Controller
         $message = $data['message'];
         $tdpId = $telephone?->tete_de_pont_id;
 
-        // Rattrapage (« Envoyer les SMS des dernières heures », relus dans la boîte de réception du téléphone) :
+        // Rattrapage (SMS des dernières heures ou d'une date précise, relus dans la boîte de réception du téléphone) :
         // le SMS a peut-être déjà été relayé à sa réception, avec un autre identifiant et une heure qui peut
         // différer de quelques secondes. Même texte, même tête de pont, à 2 minutes près = déjà reçu.
         if (!empty($data['rattrapage'])) {

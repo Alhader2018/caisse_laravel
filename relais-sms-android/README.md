@@ -18,6 +18,10 @@ vers la caisse (`POST /api/sms-relais`). L'agent de saisie les lit sur la page *
    fonctionne, et ce qui reste en file est renvoyé. La page *SMS reçus* n'alerte que si le téléphone
    n'a plus contacté la caisse depuis 2 h (pas pendant une nuit sans SMS).
 6. Les doublons sont sans risque : la caisse reconnaît un SMS déjà reçu (réponse 200 au lieu de 201).
+7. **Renvoyer des SMS déjà reçus** (bouton de l’application, permission « Lire les SMS ») : relit la boîte de réception
+   pour les dernières heures (1 à 24 h) ou pour **une date précise** (journée entière, de 00:00 à 23:59, choisie dans
+   un calendrier) et envoie ces SMS à la caisse, qui écarte ceux déjà reçus. Utile après une panne, une réinstallation
+   ou pour compléter un audit. Les SMS relus ne font jamais sortir de la file ceux qui attendent déjà (file : 3 000 SMS).
 
 **Aucun blocage possible :**
 - un SMS refusé par la caisse (erreur propre à ce SMS) passe en fin de file et les suivants partent ;

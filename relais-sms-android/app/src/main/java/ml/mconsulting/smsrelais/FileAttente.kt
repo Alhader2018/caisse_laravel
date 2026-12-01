@@ -13,7 +13,7 @@ import java.util.UUID
 object FileAttente {
     private const val PREFS = "file_attente"
     private const val CLE = "sms"
-    private const val MAX = 1000 // au-delà, les plus anciens sont abandonnés
+    private const val MAX = 3000 // au-delà, les plus anciens sont abandonnés (SMS reçus en direct)
     const val AGE_MAX_MILLIS = 7L * 24 * 3600 * 1000 // un SMS jamais accepté en 7 jours est abandonné
 
     private val verrou = Any()
@@ -25,7 +25,7 @@ object FileAttente {
         val recuLe: String,
         val ajouteLe: Long,
         val tentatives: Int,
-        /** SMS relu dans la boîte de réception (bouton « Envoyer les SMS des dernières heures »). */
+        /** SMS relu dans la boîte de réception (« Envoyer les SMS des dernières heures » ou « d'une date précise »). */
         val rattrapage: Boolean = false,
     ) {
         fun json(): JSONObject = JSONObject()
@@ -78,12 +78,18 @@ object FileAttente {
      * Ajoute des SMS relus dans la boîte de réception, avec un identifiant stable (« inbox-<n° du SMS> ») :
      * un SMS déjà en file n'est pas ajouté deux fois. Retourne le nombre de SMS réellement ajoutés.
      */
+    /**
+     * Ajoute les SMS relus, sans jamais faire sortir de la file ceux qui attendent déjà (SMS reçus en direct) :
+     * s'il n'y a plus de place, les SMS relus en trop ne sont pas ajoutés (le bilan l'indique, on relance plus tard).
+     * @return nombre de SMS ajoutés
+     */
     fun ajouterRattrapage(context: Context, smsList: List<Sms>): Int = synchronized(verrou) {
         val liste = lire(context)
         val presents = liste.map { it.id }.toHashSet()
-        val nouveaux = smsList.filter { presents.add(it.id) }
+        val place = (MAX - liste.size).coerceAtLeast(0)
+        val nouveaux = smsList.filter { presents.add(it.id) }.take(place)
+        if (nouveaux.isEmpty()) return@synchronized 0
         liste.addAll(nouveaux)
-        while (liste.size > MAX) liste.removeAt(0)
         ecrire(context, liste)
         nouveaux.size
     }

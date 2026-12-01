@@ -1,6 +1,6 @@
 /* Rapprochement : lecture locale du fichier opérateur et comparaison avec le journal validé. */
-import { readSpreadsheetFile } from './lib/xlsx-reader.js';
-import { detectSheetStructure, extractOperatorRows, isOrangeReleve, parseOrangeReleve, pickBestSheetIndex, reconcileOperations, reconcileSms } from './lib/reconcile.js';
+import { readSpreadsheetFile } from './lib/xlsx-reader.js?v=2';
+import { AUDIT_STATUTS, auditRetoursPdv, detectSheetStructure, extractOperatorRows, isOrangeReleve, parseOrangeReleve, pickBestSheetIndex, reconcileOperations, reconcileSms } from './lib/reconcile.js?v=2';
 
 const C = window.RAPPRO;
 const $ = (id) => document.getElementById(id);
@@ -12,7 +12,8 @@ const LABELS = { achat_uv: 'Achat', retour_uv: 'Retour', annulation_uv: 'Retour 
 const REGLEMENT_FOR = { achat_uv: 'especes', retour_uv: 'especes', appro_uv: 'banque', annulation_uv: 'aucun', envoi_uv: 'banque' };
 
 const state = { wb: null, sheetIdx: 0, structure: null, journal: null, tdp: null, res: null, tab: 'missing_journal',
-  sms: [], tdpNumeros: new Set(), pdvs: new Set(), orange: null, resSms: null, smsParOperation: new Map() };
+  sms: [], tdpNumeros: new Set(), pdvs: new Set(), pdvNoms: {}, orange: null, resSms: null, smsParOperation: new Map(),
+  smsPeriode: null, smsPeriodeCle: '', audit: null, auditFiltre: '' };
 const fmtPdv = (d) => String(d || '').replace(/(\d{2})(?=\d)/g, '$1 ');
 const isoVersFr = (iso) => String(iso || '').split('-').reverse().join('/');
 
@@ -35,7 +36,7 @@ async function loadJournal() {
   // Annuaire PDV : sert à proposer « Achat / Retour » (PDV) ou « Envoi / Réception d'UV » (autre compte)
   try {
     const a = await fetch(C.pdvLookupUrl, { headers: { Accept: 'application/json' }, credentials: 'same-origin' });
-    if (a.ok) state.pdvs = new Set(Object.keys(await a.json()));
+    if (a.ok) { state.pdvNoms = await a.json(); state.pdvs = new Set(Object.keys(state.pdvNoms)); }
   } catch (e) { /* sans annuaire : types par défaut */ }
 }
 
@@ -109,13 +110,13 @@ function renderReleveInfo() {
 }
 
 /** Propositions lues dans les SMS du jour (numéro + montant), comme le panneau « SMS du jour » de la Saisie. */
-function smsPropositions() {
+function smsPropositions(liste = state.sms) {
   if (!window.SmsAnalyse) return [];
   const out = [];
-  for (const s of state.sms) {
+  for (const s of liste) {
     const props = window.SmsAnalyse.analyser({ expediteur: s.expediteur, message: s.message, heure: s.heure.slice(0, 5) });
-    if (!props.length) out.push({ smsId: s.id, heure: s.heure, expediteur: s.expediteur, message: s.message, pdv: '', montant: null });
-    props.forEach((p) => out.push({ smsId: s.id, heure: s.heure, expediteur: s.expediteur, message: s.message, pdv: p.pdv, montant: p.montant, retour: p.tile === 'retour_uv:especes' }));
+    if (!props.length) out.push({ smsId: s.id, date: s.date, heure: s.heure, expediteur: s.expediteur, message: s.message, pdv: '', montant: null });
+    props.forEach((p) => out.push({ smsId: s.id, date: s.date, heure: s.heure, expediteur: s.expediteur, message: s.message, pdv: p.pdv, montant: p.montant, retour: p.tile === 'retour_uv:especes' }));
   }
   return out;
 }
@@ -139,11 +140,12 @@ function runCurrentReconciliation() {
     <div class="rec-stat"><div class="lbl">SMS sans transaction</div><div class="val" style="color:${rs.introuvables.length + rs.milliers.length > 0 ? 'var(--danger)' : 'var(--ok)'}">${rs.introuvables.length + rs.milliers.length}</div></div>`;
 
   const tabCounts = { missing_journal: res.counts.missingInJournal, mismatches: res.counts.mismatches, missing_operator: res.counts.missingInOperator, matched: res.counts.matched,
-    sms: smsAvecMontant, recus_sans_sms: rs.recusSansSms.length };
+    sms: smsAvecMontant, recus_sans_sms: rs.recusSansSms.length, audit: state.audit ? state.audit.totaux.pdv : 0 };
   document.querySelectorAll('#reconcileTabs [data-rec-tab]').forEach((b) => {
     b.textContent = b.textContent.replace(/\s*\(\d+\)$/, '') + ` (${tabCounts[b.dataset.recTab] ?? 0})`;
   });
   renderReconcileTable();
+  lancerAudit(rows);
 }
 
 function smsCell(sms) {
@@ -156,6 +158,8 @@ function renderReconcileTable() {
   const thead = $('reconcileHead');
   const tbody = $('reconcileBody');
   const empty = (n, msg) => `<tr><td colspan="${n}" class="empty-cell">${msg}</td></tr>`;
+  $('auditBox').classList.toggle('hidden', state.tab !== 'audit');
+  if (state.tab === 'audit') { renderAudit(); return; }
 
   if (state.tab === 'missing_journal') {
     thead.innerHTML = '<tr><th>Heure</th><th>PDV (opérateur)</th><th class="num">Montant</th><th>Réf.</th><th>Libellé</th><th>SMS du PDV</th><th style="text-align:right">Action</th></tr>';
@@ -263,6 +267,138 @@ function renderReconcileTable() {
     </tr>`).join('');
 }
 
+/* ---------- Audit des retours par PDV : SMS reçus ↔ relevé opérateur, sans les saisies de la caisse ---------- */
+
+const frVersIso = (fr) => { const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})/.exec(String(fr || '')); return m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : null; };
+
+/** Période couverte par le relevé (dates des transactions), sinon la journée choisie. */
+function periodeReleve() {
+  const dates = (state.orange ? state.orange.info.dates : []).map(frVersIso).filter(Boolean).sort();
+  return dates.length ? { du: dates[0], au: dates[dates.length - 1] } : { du: C.journee, au: C.journee };
+}
+
+async function lancerAudit(rows) {
+  const { du, au } = periodeReleve();
+  const cle = `${du}|${au}`;
+  try {
+    if (state.smsPeriodeCle !== cle) {
+      const r = await fetch(link(C.smsUrl, { du, au }), { headers: { Accept: 'application/json' }, credentials: 'same-origin' });
+      if (!r.ok) throw new Error('SMS de la période indisponibles');
+      state.smsPeriode = (await r.json()).sms || [];
+      state.smsPeriodeCle = cle;
+    }
+  } catch (e) {
+    toast(`Audit des retours : ${e.message}`, 'error');
+    state.smsPeriode = []; state.smsPeriodeCle = '';
+  }
+  const exclus = new Set(state.tdpNumeros);
+  if (state.orange && state.orange.info.compte) exclus.add(state.orange.info.compte);
+  if (state.tdp && state.tdp.numero) exclus.add(digits8(state.tdp.numero));
+  state.audit = auditRetoursPdv(smsPropositions(state.smsPeriode), rows, { pdvs: state.pdvs, exclus });
+  state.audit.du = du; state.audit.au = au;
+  const btn = document.querySelector('#reconcileTabs [data-rec-tab="audit"]');
+  if (btn) btn.textContent = btn.textContent.replace(/\s*\(\d+\)$/, '') + ` (${state.audit.totaux.pdv})`;
+  if (state.tab === 'audit') renderReconcileTable();
+}
+
+const BADGE_STATUT = { annonce_non_recu: 'badge-danger', milliers: 'badge-warn', sans_retour: 'badge-danger', non_annonce: 'badge-muted', concordant: 'badge-ok' };
+const ETAT_SMS = { confirme: 'Confirmé', milliers: 'Relevé × 1 000', introuvable: 'Absent du relevé' };
+const nomPdv = (pdv) => state.pdvNoms[pdv] || '';
+const quand = (o) => `${o.date ? o.date.slice(0, 5) + ' ' : ''}${o.heure || ''}`;
+const quandSms = (p) => `${p.date ? isoVersFr(p.date).slice(0, 5) + ' ' : ''}${String(p.heure || '').slice(0, 5)}`;
+
+function renderAudit() {
+  const a = state.audit;
+  const thead = $('reconcileHead');
+  const tbody = $('reconcileBody');
+  if (!a) { $('auditBox').innerHTML = '<p class="hint">Analyse des SMS de la période en cours…</p>'; thead.innerHTML = ''; tbody.innerHTML = ''; return; }
+  const t = a.totaux;
+  const carte = (lbl, nb, montant, couleur, filtre) => `<button type="button" class="rec-stat audit-carte${state.auditFiltre === filtre ? ' actif' : ''}" data-audit-filtre="${filtre}">
+      <div class="lbl">${lbl}</div><div class="val" style="color:${nb ? couleur : 'var(--ok)'}">${nb}</div>${montant !== null ? `<div class="cell-sub">${formatF(montant)}</div>` : ''}</button>`;
+  $('auditBox').innerHTML = `
+    <p class="hint" style="margin:0 0 8px">Audit fait <strong>uniquement avec les SMS reçus et le relevé de l'opérateur</strong>, du ${esc(isoVersFr(a.du))} au ${esc(isoVersFr(a.au))} :
+      ${t.smsRetour} SMS de retour analysés pour ${t.pdv} PDV. Un SMS est rapproché d'une réception d'UV du même PDV, du même montant (ou × 1 000), dans les 48 h.</p>
+    <div class="reconcile-summary">
+      ${carte('PDV audités', t.pdv, null, 'var(--text)', '')}
+      ${carte('Retours annoncés par SMS, absents du relevé', t.nb.annonce_non_recu, t.nonRecu, 'var(--danger)', 'annonce_non_recu')}
+      ${carte('SMS écrits en milliers (montant oublié)', t.nb.milliers, t.oublieMilliers, 'var(--warning)', 'milliers')}
+      ${carte('UV reçues, aucun retour', t.nb.sans_retour, t.envoyeSansRetour, 'var(--danger)', 'sans_retour')}
+      ${carte('Retours sans SMS', t.nb.non_annonce, t.sansSms, 'var(--text-muted)', 'non_annonce')}
+      ${carte('Concordants', t.nb.concordant, null, 'var(--ok)', 'concordant')}
+    </div>
+    <div class="inline-controls" style="margin:6px 0 8px">
+      <button type="button" class="btn btn-sm" id="auditExportBtn">⬇ Exporter l'audit (Excel)</button>
+      ${a.horsPdv.nb ? `<span class="hint" style="margin:0">${a.horsPdv.nb} transaction(s) avec ${a.horsPdv.numeros.length} compte(s) hors annuaire PDV écartée(s) (approvisionnement, commerciaux… : envoyé ${formatF(a.horsPdv.envoye)}, reçu ${formatF(a.horsPdv.recu)}).</span>` : ''}
+    </div>`;
+
+  const lignes = a.lignes.filter((l) => !state.auditFiltre || l.statut === state.auditFiltre);
+  thead.innerHTML = '<tr><th>PDV</th><th class="num">UV envoyées</th><th class="num">Rendues (relevé)</th><th class="num">Annoncées (SMS)</th><th class="num">Reste</th><th>Statut</th><th>Détail</th><th style="text-align:right">Action</th></tr>';
+  tbody.innerHTML = lignes.length === 0 ? '<tr><td colspan="8" class="empty-cell">Aucun PDV dans cette catégorie.</td></tr>' : lignes.map((l) => {
+    const details = [
+      ...l.sms.map((s) => `<li><span class="badge ${s.etat === 'confirme' ? 'badge-ok' : s.etat === 'milliers' ? 'badge-warn' : 'badge-danger'}">${ETAT_SMS[s.etat]}</span>
+        SMS ${esc(quandSms(s.sms))} « ${esc(s.sms.message.slice(0, 90))} » → ${formatF(s.sms.montant)}${s.operation ? ` · relevé ${esc(quand(s.operation))} ${formatF(s.operation.montant)} <code>${esc(s.operation.reference || '')}</code>` : ''}</li>`),
+      ...l.retoursSansSms.map((o) => `<li><span class="badge badge-muted">Sans SMS</span> retour ${esc(quand(o))} ${formatF(o.montant)} <code>${esc(o.reference || '')}</code></li>`),
+    ];
+    const introuvable = l.sms.find((s) => s.etat === 'introuvable');
+    const claim = introuvable ? link(C.reclamationUrl, { pdv: l.pdv, categorie: 'retour_non_confirme', declare: l.nonRecu, operateur: 0,
+      description: `Retour(s) annoncé(s) par SMS sans réception d'UV dans le relevé opérateur : ${l.sms.filter((s) => s.etat === 'introuvable').map((s) => `${quandSms(s.sms)} ${formatF(s.sms.montant)}`).join(', ')}.` }) : null;
+    return `<tr>
+      <td><strong>${esc(fmtPdv(l.pdv))}</strong>${nomPdv(l.pdv) ? `<span class="cell-sub">${esc(nomPdv(l.pdv))}</span>` : ''}</td>
+      <td class="num">${l.envoye ? formatF(l.envoye) : '—'}${l.nbEnvois > 1 ? `<span class="cell-sub">${l.nbEnvois} envois</span>` : ''}</td>
+      <td class="num">${l.recu ? formatF(l.recu) : '—'}${l.nbRetours > 1 ? `<span class="cell-sub">${l.nbRetours} retours</span>` : ''}</td>
+      <td class="num">${l.annonce ? formatF(l.annonce) : '—'}</td>
+      <td class="num"><strong style="color:${l.solde > 0 ? 'var(--danger)' : 'inherit'}">${l.solde ? formatF(l.solde, { signed: true }) : '0 F'}</strong></td>
+      <td><span class="badge ${BADGE_STATUT[l.statut]}">${esc(AUDIT_STATUTS[l.statut])}</span>
+        ${l.nonRecu ? `<span class="cell-sub" style="color:var(--danger)">${formatF(l.nonRecu)} non reçus</span>` : ''}
+        ${l.oublieMilliers ? `<span class="cell-sub">${formatF(l.oublieMilliers)} oubliés (milliers)</span>` : ''}</td>
+      <td>${details.length ? `<details><summary>${details.length} ligne(s)</summary><ul class="audit-detail">${details.join('')}</ul></details>` : '<span class="hint" style="margin:0">—</span>'}</td>
+      <td class="cell-actions">${claim ? `<a class="btn btn-sm" href="${esc(claim)}">Réclamer</a>` : ''}</td>
+    </tr>`;
+  }).join('');
+
+  document.querySelectorAll('[data-audit-filtre]').forEach((b) => b.addEventListener('click', () => {
+    state.auditFiltre = state.auditFiltre === b.dataset.auditFiltre ? '' : b.dataset.auditFiltre;
+    renderAudit();
+  }));
+  $('auditExportBtn').addEventListener('click', exporterAudit);
+}
+
+/** Export de l'audit (CSV « ; » avec BOM : s'ouvre directement dans Excel). Fait dans le navigateur : rien n'est envoyé. */
+function exporterAudit() {
+  const a = state.audit;
+  if (!a) return;
+  const cel = (v) => {
+    let s = String(v ?? '');
+    if (/^[=+\-@]/.test(s) && !/^-?\d+$/.test(s)) s = "'" + s;          // pas de formule à l'ouverture
+    return /[;"\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const lignes = [['Audit des retours PDV (SMS reçus et relevé opérateur)', `du ${isoVersFr(a.du)} au ${isoVersFr(a.au)}`], [],
+    ['Indicateur', 'Nombre de PDV', 'Montant (F)'],
+    ['PDV audités', a.totaux.pdv, ''],
+    ['Retours annoncés par SMS, absents du relevé', a.totaux.nb.annonce_non_recu, a.totaux.nonRecu],
+    ['SMS écrits en milliers (montant oublié)', a.totaux.nb.milliers, a.totaux.oublieMilliers],
+    ['UV reçues, aucun retour (UV envoyées)', a.totaux.nb.sans_retour, a.totaux.envoyeSansRetour],
+    ['Retours sans SMS', a.totaux.nb.non_annonce, a.totaux.sansSms],
+    ['Concordants', a.totaux.nb.concordant, ''], [],
+    ['PDV', 'Responsable', 'Statut', 'UV envoyées', 'UV rendues (relevé)', 'Retours annoncés (SMS)', 'Reste (envoyé - rendu)', 'Annoncé non reçu', 'Oublié (milliers)', 'Retours sans SMS'],
+    ...a.lignes.map((l) => [l.pdv, nomPdv(l.pdv), AUDIT_STATUTS[l.statut], l.envoye, l.recu, l.annonce, l.solde, l.nonRecu, l.oublieMilliers, l.sansSms]), [],
+    ['Détail des SMS de retour'],
+    ['PDV', 'Date SMS', 'Heure SMS', 'Expéditeur', 'Message', 'Montant SMS', 'Résultat', 'Date relevé', 'Heure relevé', 'Montant relevé', 'Référence', 'Montant oublié'],
+    ...a.lignes.flatMap((l) => [
+      ...l.sms.map((s) => [l.pdv, isoVersFr(s.sms.date), String(s.sms.heure).slice(0, 8), s.sms.expediteur, s.sms.message, s.sms.montant, ETAT_SMS[s.etat],
+        s.operation?.date || '', s.operation?.heureSec || '', s.operation?.montant ?? '', s.operation?.reference || '', s.oublie || '']),
+      ...l.retoursSansSms.map((o) => [l.pdv, '', '', '', '', '', 'Retour sans SMS', o.date || '', o.heureSec || '', o.montant, o.reference || '', '']),
+    ]),
+  ];
+  const csv = '﻿' + lignes.map((r) => r.map(cel).join(';')).join('\r\n');
+  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+  const lien = document.createElement('a');
+  lien.href = url;
+  lien.download = `audit_retours_pdv_${a.du}${a.au !== a.du ? '_' + a.au : ''}.csv`;
+  document.body.appendChild(lien); lien.click(); lien.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
 /* ---------- Événements ---------- */
 const dropzone = $('reconcileDropzone');
 const fileInput = $('operatorFileInput');
@@ -286,6 +422,6 @@ document.querySelectorAll('#reconcileTabs [data-rec-tab]').forEach((btn) => btn.
   renderReconcileTable();
 }));
 $('clearReconcileBtn').addEventListener('click', () => {
-  state.wb = null; state.res = null; state.orange = null; state.resSms = null; fileInput.value = '';
+  state.wb = null; state.res = null; state.orange = null; state.resSms = null; state.audit = null; fileInput.value = '';
   $('reconcileWorkspace').classList.add('hidden');
 });

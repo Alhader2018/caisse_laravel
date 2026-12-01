@@ -65,6 +65,7 @@ Route::middleware(['auth', 'role'])->group(function () {
         Route::get('/sms-recus', [SmsRecuController::class, 'index'])->name('sms');
         Route::get('/sms-recus/nouveaux.json', [SmsRecuController::class, 'nouveaux'])->name('sms.nouveaux');
         Route::get('/sms-recus/jour.json', [SmsRecuController::class, 'jour'])->name('sms.jour');
+        Route::get('/sms-recus/export', [SmsRecuController::class, 'export'])->middleware('throttle:20,1')->name('sms.export');
     });
 
     Route::get('/journal', [JournalController::class, 'index'])->name('journal');
@@ -104,6 +105,7 @@ Route::middleware(['auth', 'role'])->group(function () {
     Route::middleware('role:admin,tete_de_pont')->group(function () {
         Route::get('/rapprochement', [RapprochementController::class, 'index'])->name('rapprochement');
         Route::get('/rapprochement/operations.json', [RapprochementController::class, 'operations'])->name('rapprochement.operations');
+        Route::get('/rapprochement/sms.json', [RapprochementController::class, 'sms'])->name('rapprochement.sms');
     });
 
     Route::middleware('role:admin,consulter')->group(function () {
