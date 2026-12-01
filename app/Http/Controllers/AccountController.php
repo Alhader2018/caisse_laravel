@@ -3,7 +3,9 @@
 namespace App\Http\Controllers;
 
 use App\Models\AuditLog;
+use App\Support\Caisse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 use Illuminate\Support\Facades\Hash;
 
 class AccountController extends Controller
@@ -11,6 +13,35 @@ class AccountController extends Controller
     public function edit()
     {
         return view('account.password');
+    }
+
+    /** Paramètres › Mon menu : choix des onglets affichés dans le menu de l'utilisateur. */
+    public function simplifier(Request $request)
+    {
+        $user = $request->user();
+        return view('account.simplifier', [
+            'onglets'  => Caisse::tabsForRole($user->role),
+            'visibles' => $user->ongletsVisibles(),
+            'accueil'  => $user->routeAccueil(),
+        ]);
+    }
+
+    public function updateSimplifier(Request $request)
+    {
+        $user = $request->user();
+        $onglets = Caisse::tabsForRole($user->role);
+        $data = $request->validate([
+            'onglets'   => ['required', 'array', 'min:1'],
+            'onglets.*' => ['string', Rule::in($onglets)],
+        ], [
+            'onglets.required' => 'Gardez au moins un onglet affiché.',
+            'onglets.min'      => 'Gardez au moins un onglet affiché.',
+        ]);
+        $masques = array_values(array_diff($onglets, $data['onglets']));
+        $user->update(['onglets_masques' => $masques ?: null]);
+        return redirect()->route('account.simplifier')->with('success', $masques
+            ? count($masques) . ' onglet(s) masqué(s) dans votre menu.'
+            : 'Tous les onglets sont affichés.');
     }
 
     public function update(Request $request)

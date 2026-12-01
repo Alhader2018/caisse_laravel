@@ -168,11 +168,24 @@ class PortefeuilleController extends Controller
         if (is_string($columns)) {
             return response()->json(['ok' => false, 'error' => $columns], 422);
         }
-        $mappings = (array) $request->input('mappings', []);
-        $detachAbsent = $request->boolean('detach_absent');
-        $owners = $this->owners($columns);
+        $summary = $this->appliquer($columns, (array) $request->input('mappings', []), $request->boolean('detach_absent'));
 
-        $summary = ['commerciaux_crees' => 0, 'pdv_crees' => 0, 'pdv_mis_a_jour' => 0, 'pdv_inchanges' => 0, 'pdv_detaches' => 0, 'conflits_ignores' => 0, 'colonnes_ignorees' => 0];
+        AuditLog::record($request->user(), 'portefeuille.import', 'portefeuille', 'import',
+            "Mise à jour portefeuille : {$summary['pdv_mis_a_jour']} PDV réaffecté(s), {$summary['pdv_crees']} créé(s), {$summary['commerciaux_crees']} commercial(aux) créé(s)", $summary);
+
+        return response()->json(['ok' => true, 'summary' => $summary]);
+    }
+
+    /**
+     * Applique les rattachements colonne → commercial (« new » = à créer, « ignore » = colonne ignorée).
+     * C'est aussi l'import de l'annuaire PDV (seul import du fichier « une colonne par commercial ») : tous les
+     * numéros des colonnes prises en compte entrent dans l'annuaire et sont réactivés au besoin ; un PDV présent
+     * sous plusieurs commerciaux y entre aussi, sans changer de commercial.
+     */
+    private function appliquer(Collection $columns, array $mappings, bool $detachAbsent): array
+    {
+        $owners = $this->owners($columns);
+        $summary = ['commerciaux_crees' => 0, 'pdv_crees' => 0, 'pdv_mis_a_jour' => 0, 'pdv_inchanges' => 0, 'pdv_detaches' => 0, 'conflits_ignores' => 0, 'colonnes_ignorees' => 0, 'pdv_reactives' => 0];
 
         DB::transaction(function () use ($columns, $mappings, $detachAbsent, $owners, &$summary) {
             $target = []; // index de colonne => Commercial
@@ -202,6 +215,10 @@ class PortefeuilleController extends Controller
                 $ids = array_unique(array_map(fn ($i) => $target[$i]->id, $active));
                 if (count($ids) > 1) {
                     $summary['conflits_ignores']++;
+                    if (!Pdv::whereKey((string) $num)->exists()) {
+                        Pdv::create(['numero' => (string) $num, 'actif' => true]); // dans l'annuaire, sans commercial
+                        $summary['pdv_crees']++;
+                    }
                     continue;
                 }
                 $cid = $ids[0];
@@ -219,6 +236,12 @@ class PortefeuilleController extends Controller
                 }
             }
 
+            // PDV du fichier désactivés dans l'annuaire : de nouveau actifs
+            $numeros = array_map('strval', array_keys(array_filter($owners, fn ($cols) => array_filter($cols, fn ($i) => isset($target[$i])) !== [])));
+            foreach (array_chunk($numeros, 500) as $lot) {
+                $summary['pdv_reactives'] += Pdv::whereIn('numero', $lot)->where('actif', false)->update(['actif' => true]);
+            }
+
             if ($detachAbsent) {
                 foreach (collect($target)->unique('id') as $c) {
                     $summary['pdv_detaches'] += Pdv::where('commercial_id', $c->id)
@@ -228,10 +251,7 @@ class PortefeuilleController extends Controller
             }
         });
 
-        AuditLog::record($request->user(), 'portefeuille.import', 'portefeuille', 'import',
-            "Mise à jour portefeuille : {$summary['pdv_mis_a_jour']} PDV réaffecté(s), {$summary['pdv_crees']} créé(s), {$summary['commerciaux_crees']} commercial(aux) créé(s)", $summary);
-
-        return response()->json(['ok' => true, 'summary' => $summary]);
+        return $summary;
     }
 
     /* ==================== Utilitaires ==================== */

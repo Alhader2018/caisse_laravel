@@ -1,20 +1,73 @@
 /**
- * Lecteur .xlsx (OOXML ZIP) et .csv 100% local, sans dépendance externe (fonctionne hors ligne).
+ * Lecteur .xlsx (OOXML ZIP), .csv et .xls « tableau » (HTML ou XML Excel 2003, format des exports opérateur)
+ * 100% local, sans dépendance externe (fonctionne hors ligne).
  */
 
 export async function readSpreadsheetFile(file) {
   const name = (file.name || '').toLowerCase();
+  const sheetName = file.name.replace(/\.[^.]+$/, '') || 'Feuille 1';
   if (name.endsWith('.csv') || name.endsWith('.txt') || name.endsWith('.tsv')) {
     const text = await file.text();
-    const rows = parseCsv(text);
-    const sheetName = file.name.replace(/\.[^.]+$/, '') || 'Feuille 1';
-    return {
-      fileName: file.name,
-      sheets: [{ name: sheetName, rows }],
-    };
+    return { fileName: file.name, sheets: [{ name: sheetName, rows: parseCsv(text) }] };
   }
   const buffer = await file.arrayBuffer();
-  return parseXlsxBuffer(buffer, file.name);
+  const b = new Uint8Array(buffer.slice(0, 8));
+  if (b[0] === 0x50 && b[1] === 0x4b) {
+    return parseXlsxBuffer(buffer, file.name); // ZIP : .xlsx
+  }
+  if (b[0] === 0xd0 && b[1] === 0xcf && b[2] === 0x11 && b[3] === 0xe0) {
+    throw new Error('ancien format Excel binaire (.xls) : ouvrez-le dans Excel, « Enregistrer sous » → « Classeur Excel (.xlsx) » ou « CSV », puis importez ce fichier.');
+  }
+  // .xls qui est en réalité une page HTML ou un classeur XML (exports Orange Money et autres), ou du texte CSV
+  const text = new TextDecoder('utf-8').decode(buffer).replace(/^﻿/, '');
+  if (/^\s*</.test(text)) {
+    const sheets = parseMarkupTables(text, sheetName);
+    if (sheets.length) return { fileName: file.name, sheets };
+    throw new Error('aucun tableau trouvé dans ce fichier.');
+  }
+  return { fileName: file.name, sheets: [{ name: sheetName, rows: parseCsv(text) }] };
+}
+
+/** Tableaux HTML (<table>) ou classeur XML Excel 2003 (<Workbook><Worksheet><Table><Row><Cell>). */
+export function parseMarkupTables(text, defaultName = 'Feuille 1') {
+  const sheets = [];
+  if (/<Workbook[\s>]/i.test(text) && /<Worksheet[\s>]/i.test(text)) {
+    const doc = new DOMParser().parseFromString(text, 'application/xml');
+    const byTag = (el, tag) => Array.from(el.getElementsByTagName('*')).filter((n) => n.localName === tag);
+    const attr = (el, nom) => el.getAttribute('ss:' + nom) ?? el.getAttribute(nom);
+    byTag(doc, 'Worksheet').forEach((ws, i) => {
+      const rows = byTag(ws, 'Row').map((row) => {
+        const out = [];
+        Array.from(row.children).filter((c) => c.localName === 'Cell').forEach((cell) => {
+          const index = Number(attr(cell, 'Index'));
+          if (index > 0) while (out.length < index - 1) out.push('');
+          const data = Array.from(cell.children).find((c) => c.localName === 'Data');
+          out.push((data ? data.textContent : cell.textContent || '').trim());
+          for (let k = Number(attr(cell, 'MergeAcross')) || 0; k > 0; k--) out.push('');
+        });
+        return out;
+      });
+      sheets.push({ name: attr(ws, 'Name') || `${defaultName} ${i + 1}`, rows });
+    });
+    return sheets.filter((s) => s.rows.length);
+  }
+  const doc = new DOMParser().parseFromString(text, 'text/html');
+  // Tableaux de premier niveau seulement (un tableau imbriqué est lu avec son parent)
+  const tables = Array.from(doc.querySelectorAll('table')).filter((t) => !t.parentElement.closest('table'));
+  tables.forEach((table, i) => {
+    const rows = Array.from(table.rows).map((tr) => {
+      const out = [];
+      Array.from(tr.cells).forEach((td) => {
+        out.push((td.textContent || '').replace(/\s+/g, ' ').trim());
+        for (let k = (Number(td.getAttribute('colspan')) || 1) - 1; k > 0; k--) out.push('');
+      });
+      return out;
+    });
+    sheets.push({ name: tables.length > 1 ? `${defaultName} ${i + 1}` : defaultName, rows });
+  });
+  // Plusieurs tableaux (en-tête, puis sections) : on les met bout à bout dans une seule feuille
+  if (sheets.length > 1) return [{ name: defaultName, rows: sheets.flatMap((s) => s.rows) }];
+  return sheets.filter((s) => s.rows.length);
 }
 
 /* ==================== CSV / TSV ==================== */

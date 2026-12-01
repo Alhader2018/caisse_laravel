@@ -278,13 +278,20 @@ final class Caisse
         return self::ROLES[$role] ?? ($role ?: 'Utilisateur');
     }
 
+    /** Libellés des onglets du menu principal. */
+    public const ONGLETS = [
+        'saisie' => 'Saisie', 'sms' => 'SMS reçus', 'journal' => 'Journal', 'validation' => 'Validation', 'sessions' => 'Sessions',
+        'pdv' => 'Comptes PDV', 'rapprochement' => 'Rapprochement', 'reclamations' => 'Réclamations',
+        'bilan' => 'Bilan', 'tableau' => 'Tableau de bord',
+    ];
+
     /** Onglets visibles par rôle (ordre de la barre de navigation). */
     public static function tabsForRole(?string $role): array
     {
         return match ($role) {
             'agent_saisie' => ['saisie', 'sms', 'journal'],
             'consulter'    => ['bilan', 'tableau', 'journal', 'pdv', 'sessions', 'reclamations'],
-            'tete_de_pont' => ['validation', 'sessions', 'saisie', 'sms', 'journal', 'pdv', 'reclamations', 'bilan'],
+            'tete_de_pont' => ['validation', 'sessions', 'saisie', 'sms', 'journal', 'pdv', 'rapprochement', 'reclamations', 'bilan'],
             default        => ['saisie', 'sms', 'journal', 'validation', 'sessions', 'pdv', 'rapprochement', 'reclamations', 'bilan', 'tableau'],
         };
     }

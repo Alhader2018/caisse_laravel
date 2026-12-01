@@ -122,6 +122,6 @@ window.PORTEFEUILLE = {
   applyUrl: @json(route('admin.portefeuilles.apply')),
 };
 </script>
-<script type="module" src="{{ asset('js/portefeuille-import.js') }}?v=1"></script>
+<script type="module" src="{{ asset('js/portefeuille-import.js') }}?v=2"></script>
 @endpush
 @endif

@@ -74,7 +74,7 @@
                     // Mêmes règles que le serveur : un agent ne touche qu'à ses saisies en attente ; un transfert ne se modifie pas
                     $canModify = !$user->isConsulter() && !$locked && $op->statut !== 'annulee' && !$op->isTransfert()
                         && (!$user->isAgent() || ($op->statut === 'en_attente' && $mine));
-                    // Suppression : seulement sa propre saisie encore en attente ; sinon annulation avec motif (Opérations)
+                    // Suppression : seulement sa propre saisie encore en attente ; sinon annulation avec motif (Validation)
                     $canDelete = $canModify && $op->statut === 'en_attente' && $mine;
                     $canCancel = $user->canManage() && !$locked && $op->statut !== 'annulee';
                     $targetSub = $op->pdv?->responsable ?: $op->commentaire;

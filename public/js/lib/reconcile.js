@@ -104,7 +104,7 @@ function scoreHeaderRow(row) {
 export function detectSheetStructure(rows) {
   let headerIdx = 0;
   let bestScore = -1;
-  const maxScan = Math.min(rows.length, 15);
+  const maxScan = Math.min(rows.length, 40);
   for (let i = 0; i < maxScan; i++) {
     const sc = scoreHeaderRow(rows[i]);
     if (sc > bestScore) {
@@ -145,11 +145,11 @@ export function extractOperatorRows(rows, headerIdx, mapping) {
 
     // Ignore les lignes de total
     const firstNonEmpty = normText(r.find((c) => c) || '');
-    if (firstNonEmpty.startsWith('total') || firstNonEmpty.startsWith('sous-total')) continue;
+    if (firstNonEmpty.startsWith('total') || firstNonEmpty.startsWith('sous-total') || firstNonEmpty.startsWith('solde')) continue;
 
     // Ignore les lignes échouées / annulées si colonne statut présente
     const statut = mapping.statut >= 0 ? normText(r[mapping.statut]) : '';
-    if (statut && (statut.includes('echou') || statut.includes('fail') || statut.includes('rejet'))) {
+    if (statut && (statut.includes('echou') || statut.includes('echec') || statut.includes('fail') || statut.includes('rejet'))) {
       continue;
     }
 
@@ -194,6 +194,191 @@ export function extractOperatorRows(rows, headerIdx, mapping) {
     });
   }
   return out;
+}
+
+/* ==================== Relevé Orange Money (« Relevé de vos opérations ») ==================== */
+
+const cellTxt = (v) => String(v ?? '').trim();
+
+/** Colonnes de la ligne d'en-tête « N° | Date | Heure | Référence | … | Débit | Crédit » d'un relevé Orange Money. */
+function orangeHeader(row) {
+  const n = (row || []).map((c) => normText(c));
+  if (n[0] !== 'n°' && n[0] !== 'no' && n[0] !== 'n') return null;
+  const idx = (pred, from = 0) => n.findIndex((c, i) => i >= from && pred(c));
+  const date = idx((c) => c === 'date');
+  const heure = idx((c) => c === 'heure');
+  const ref = idx((c) => c.startsWith('reference'));
+  const debit = idx((c) => c === 'debit');
+  const credit = idx((c) => c === 'credit');
+  if (date < 0 || heure < 0 || ref < 0 || debit < 0 || credit < 0) return null;
+  const compteAgent = idx((c) => c.startsWith('n° de compte'));
+  const compteCorresp = compteAgent >= 0 ? idx((c) => c.startsWith('n° de compte'), compteAgent + 1) : -1;
+  return {
+    date, heure, ref, debit, credit,
+    service: idx((c) => c === 'service'),
+    statut: idx((c) => c === 'statut'),
+    walletAgent: idx((c) => c === 'wallet'),
+    compteAgent,
+    compteCorresp,
+  };
+}
+
+/** Vrai si le fichier est un relevé Orange Money (en-tête « Relevé de vos opérations » ou colonnes caractéristiques). */
+export function isOrangeReleve(rows) {
+  const max = Math.min(rows.length, 60);
+  for (let i = 0; i < max; i++) {
+    if (normText(cellTxt((rows[i] || [])[0])).startsWith('releve de vos operations')) return true;
+    if (orangeHeader(rows[i])) return true;
+  }
+  return false;
+}
+
+/**
+ * Lit un relevé Orange Money : seules les transactions RÉUSSIES du wallet « Normal » (les UV) sont gardées.
+ * Ignorés : transactions échouées, commissions, wallet Commission, totaux, soldes.
+ * Débit = UV envoyées par la tête de pont au correspondant ; Crédit = UV reçues du correspondant.
+ *
+ * @param rows lignes du fichier
+ * @param opts {pdvs: Set<string>, tdpNumeros: Set<string>} annuaire, pour proposer le type d'opération
+ */
+export function parseOrangeReleve(rows, opts = {}) {
+  const pdvs = opts.pdvs || new Set();
+  const tdpNumeros = opts.tdpNumeros || new Set();
+  const info = {
+    compte: '', debut: '', fin: '', soldeInitial: null, soldeFinal: null,
+    ignorees: { echecs: 0, commissions: 0, autresWallets: 0 },
+    dates: new Set(),
+  };
+  const out = [];
+  let h = null;
+  let sectionWallet = '';
+
+  rows.forEach((r, i) => {
+    const c0 = normText(cellTxt((r || [])[0]));
+    const val3 = cellTxt((r || [])[3]);
+    if (c0.startsWith('compte orange money')) info.compte = (val3.match(/\d{8}/) || [''])[0];
+    if (c0.startsWith('debut de periode')) info.debut = val3;
+    if (c0.startsWith('fin de periode')) info.fin = val3;
+
+    const header = orangeHeader(r);
+    if (header) { h = header; return; }
+    if (!h) return;
+
+    // Ligne de section (« Transactions réussies · Wallet Normal · … · Solde initial · 5 695 091.00 »)
+    const libSection = normText(cellTxt(r[h.ref]));
+    if (!c0 && libSection.startsWith('transactions')) {
+      sectionWallet = normText(cellTxt(r[h.service])).replace(/^wallet\s*/, '');
+      const reussies = libSection.includes('reussi');
+      if (reussies && sectionWallet === 'normal' && normText(cellTxt(r[h.compteCorresp])).startsWith('solde initial')) {
+        info.soldeInitial = parseExcelAmount(r[h.credit]) - parseExcelAmount(r[h.debit]);
+      }
+      return;
+    }
+    if (c0 === 'solde') {
+      if (sectionWallet === 'normal' && normText(cellTxt(r[h.compteCorresp])).startsWith('solde final')) {
+        info.soldeFinal = parseExcelAmount(r[h.credit]) - parseExcelAmount(r[h.debit]);
+      }
+      return;
+    }
+    if (c0.startsWith('total') || !/^\d[\d\s  ]*$/.test(cellTxt(r[0]))) return;
+
+    const service = normText(cellTxt(r[h.service]));
+    if (service.startsWith('commission')) { info.ignorees.commissions++; return; }
+    const statut = normText(cellTxt(r[h.statut]));
+    if (!statut.startsWith('succes')) { info.ignorees.echecs++; return; }
+    const wallet = normText(cellTxt(r[h.walletAgent])) || sectionWallet;
+    if (wallet !== 'normal') { info.ignorees.autresWallets++; return; }
+
+    const debit = parseExcelAmount(r[h.debit]);
+    const credit = parseExcelAmount(r[h.credit]);
+    const montant = debit > 0 ? debit : credit;
+    if (montant <= 0) return;
+    const pdv = cellTxt(r[h.compteCorresp]).replace(/\D/g, '').slice(-8);
+    const sens = debit > 0 ? 'debit' : 'credit';
+    const connu = pdvs.has(pdv);
+    const tdp = tdpNumeros.has(pdv);
+    let suggestedTypeOp;
+    if (sens === 'debit') suggestedTypeOp = tdp || (!connu && pdvs.size) ? 'envoi_uv' : 'achat_uv';
+    else suggestedTypeOp = tdp || (!connu && pdvs.size) ? 'appro_uv' : 'retour_uv';
+
+    const heureSec = (cellTxt(r[h.heure]).match(/\d{1,2}:\d{2}(:\d{2})?/) || [''])[0];
+    const date = cellTxt(r[h.date]);
+    if (date) info.dates.add(date);
+    out.push({
+      rowNumber: i + 1,
+      reference: cellTxt(r[h.ref]),
+      pdv,
+      montant,
+      heure: heureSec.slice(0, 5),
+      heureSec,
+      date,
+      sens,
+      horsAnnuaire: !connu && !tdp,
+      typeText: `${sens === 'debit' ? 'Envoi' : 'Réception'} ${cellTxt(r[h.service]) || ''}`.trim(),
+      suggestedTypeOp,
+    });
+  });
+
+  info.dates = [...info.dates];
+  return { rows: out, info };
+}
+
+/* ==================== Rapprochement SMS ↔ relevé opérateur ==================== */
+
+const enSecondes = (hhmmss) => {
+  const m = /(\d{1,2}):(\d{2})(?::(\d{2}))?/.exec(String(hhmmss || ''));
+  return m ? Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3] || 0) : null;
+};
+
+/**
+ * Chaque proposition lue dans un SMS (numéro + montant) est cherchée dans le relevé : même numéro, même montant
+ * (ou ×1 000, oubli fréquent des « mils »), transaction la plus proche dans le temps. Une transaction ne sert qu'une fois.
+ *
+ * @param smsProps [{smsId, heure, expediteur, message, pdv, montant, retour}]
+ * @param operatorRows lignes du relevé (parseOrangeReleve ou extractOperatorRows)
+ * @return {{confirmes, milliers, introuvables, sansMontant, recusSansSms}}
+ */
+export function reconcileSms(smsProps, operatorRows) {
+  const used = new Set();
+  const confirmes = [];
+  const milliers = [];
+  const introuvables = [];
+  const sansMontant = [];
+
+  const chercher = (p, montant) => {
+    const tSms = enSecondes(p.heure);
+    let best = null;
+    operatorRows.forEach((r, idx) => {
+      if (used.has(idx) || normPdv(r.pdv).slice(-8) !== p.pdv || r.montant !== montant) return;
+      // « Retour » annoncé par SMS = UV reçues par la tête de pont (crédit)
+      if (p.retour && r.sens && r.sens !== 'credit') return;
+      const tOp = enSecondes(r.heureSec || r.heure);
+      const ecart = tSms !== null && tOp !== null ? Math.abs(tOp - tSms) : 86400;
+      if (!best || ecart < best.ecart) best = { idx, r, ecart };
+    });
+    return best;
+  };
+
+  for (const p of smsProps) {
+    if (!p.pdv || !p.montant) { sansMontant.push(p); continue; }
+    const exact = chercher(p, p.montant);
+    if (exact) {
+      used.add(exact.idx);
+      confirmes.push({ sms: p, operator: exact.r, ecartMin: Math.round(exact.ecart / 60) });
+      continue;
+    }
+    const x1000 = p.montant < 1000000 ? chercher(p, p.montant * 1000) : null;
+    if (x1000) {
+      used.add(x1000.idx);
+      milliers.push({ sms: p, operator: x1000.r, ecartMin: Math.round(x1000.ecart / 60) });
+      continue;
+    }
+    introuvables.push(p);
+  }
+
+  // Réceptions d'UV (crédits) sans SMS du PDV : souvent normal, mais utile pour repérer un retour non annoncé
+  const recusSansSms = operatorRows.filter((r, idx) => !used.has(idx) && r.sens === 'credit');
+  return { confirmes, milliers, introuvables, sansMontant, recusSansSms };
 }
 
 const UV_OP_TYPES = new Set(['achat_uv', 'retour_uv', 'annulation_uv', 'appro_uv', 'envoi_uv']);

@@ -150,7 +150,7 @@
 </script>
 @stack('scripts')
 <script src="{{ asset('js/jeton.js') }}?v=1"></script>
-@if (!$modeIntegre && collect($navTabs)->contains('route', 'sms'))
+@if (!$modeIntegre && in_array('sms', $roleTabs, true))
     {{-- Alerte rouge « Nouveau SMS » sur toutes les pages (agent, tête de pont, admin) --}}
     <script src="{{ asset('js/sms-alerte.js') }}?v=1" data-url="{{ route('sms.nouveaux') }}" data-page="{{ route('sms') }}"
             data-user="{{ $authUser->id }}" data-sur-page-sms="{{ request()->routeIs('sms') ? '1' : '0' }}"></script>

@@ -62,7 +62,8 @@ class SmsRelaisTest extends TestCase
     private function sms(array $extra = []): array
     {
         return array_merge([
-            'expediteur' => 'OrangeMoney',
+            // Numéro présent dans l'annuaire (tête de pont T2) : seuls ces SMS sont affichés dans « SMS reçus »
+            'expediteur' => '+22370000002',
             'message' => 'Depot de 25 000 FCFA recu du 76000001.',
             'recu_le' => '2026-11-30T09:55:12+00:00',
             'appareil' => 'Tecno TDP',
@@ -197,11 +198,13 @@ class SmsRelaisTest extends TestCase
         $this->assertSame("Depot de 1 000 FCFA\nRef 42", $sms->message);
         $this->assertSame('Orange', $sms->expediteur);
 
-        // Deux SMS identiques dans la même seconde mais distincts sur le téléphone : deux lignes
+        // Même SMS signalé deux fois par le téléphone (deux identifiants différents) : un seul enregistré
         $this->envoyer($this->sms(['id' => 'uuid-a']), $this->jeton1)->assertStatus(201);
-        $this->envoyer($this->sms(['id' => 'uuid-b']), $this->jeton1)->assertStatus(201);
+        $this->envoyer($this->sms(['id' => 'uuid-b']), $this->jeton1)->assertStatus(200)->assertJson(['doublon' => true]);
         // Renvoi du même SMS (même identifiant) : doublon
         $this->envoyer($this->sms(['id' => 'uuid-a']), $this->jeton1)->assertStatus(200);
+        // Même texte une seconde plus tard : un autre SMS
+        $this->envoyer($this->sms(['id' => 'uuid-c', 'recu_le' => '2026-11-30T09:55:13+00:00']), $this->jeton1)->assertStatus(201);
         $this->assertSame(3, SmsRecu::count());
     }
 
@@ -212,13 +215,15 @@ class SmsRelaisTest extends TestCase
         $this->envoyer($this->sms(['expediteur' => 'Autre', 'message' => 'Taux 100% garanti', 'recu_le' => '2026-11-30T09:00:00Z']), $this->jeton1);
 
         $this->actingAs($agent);
+        // Expéditeurs hors annuaire : masqués par défaut, affichés avec « tous »
+        $this->get('/sms-recus')->assertOk()->assertDontSee('Depot ORANGE recu')->assertSee("2 SMS d'autres expéditeurs masqué(s)", false);
         foreach (['2026-02-30', '2026-13-45', 'n-importe-quoi'] as $date) {
-            $this->get('/sms-recus?date=' . $date)->assertOk()->assertSee('Depot ORANGE recu');
+            $this->get('/sms-recus?tous=1&date=' . $date)->assertOk()->assertSee('Depot ORANGE recu');
         }
-        $this->get('/sms-recus?q=orange')->assertSee('Depot ORANGE recu')->assertDontSee('Taux 100');
-        $this->get('/sms-recus?q=ORANGEMONEY')->assertSee('Depot ORANGE recu');
-        $this->get('/sms-recus?q=%25')->assertSee('Taux 100% garanti')->assertDontSee('Depot ORANGE recu');
-        $this->get('/sms-recus?q=_')->assertSee('Aucun SMS ne correspond');
+        $this->get('/sms-recus?tous=1&q=orange')->assertSee('Depot ORANGE recu')->assertDontSee('Taux 100')->assertSee('name="tous" value="1"', false);
+        $this->get('/sms-recus?tous=1&q=ORANGEMONEY')->assertSee('Depot ORANGE recu');
+        $this->get('/sms-recus?tous=1&q=%25')->assertSee('Taux 100% garanti')->assertDontSee('Depot ORANGE recu');
+        $this->get('/sms-recus?tous=1&q=_')->assertSee('Aucun SMS ne correspond');
     }
 
     public function test_limite_de_debit_comptee_par_jeton(): void
@@ -429,11 +434,12 @@ class SmsRelaisTest extends TestCase
     {
         $tdp = User::factory()->create(['username' => 'tdp', 'role' => 'tete_de_pont', 'tete_de_pont_id' => $this->t1->id]);
         $agent = User::factory()->create(['username' => 'agent', 'role' => 'agent_saisie', 'tete_de_pont_id' => $this->t1->id]);
+        \App\Models\Pdv::create(['numero' => '76000001', 'actif' => true]);
         $this->envoyer($this->sms(['expediteur' => '+22376000001', 'message' => 'Envoi de 15 000 F']), $this->jeton1);
         $this->envoyer($this->sms(['expediteur' => 'OrangeMoney', 'message' => 'Depot recu', 'recu_le' => '2026-11-30T09:50:00Z']), $this->jeton1);
 
         // Page SMS : un bouton par SMS ; numéro de l'expéditeur sur 8 chiffres, vide pour un expéditeur nommé
-        $html = $this->actingAs($agent)->get('/sms-recus')->assertOk()->assertSee("Saisir l'opération", false)->getContent();
+        $html = $this->actingAs($agent)->get('/sms-recus?tous=1')->assertOk()->assertSee("Saisir l'opération", false)->getContent();
         $this->assertStringContainsString('data-pdv="76000001"', $html);
         $this->assertStringContainsString('data-pdv=""', $html);
         $this->assertStringContainsString('id="saisieModal"', $html);
@@ -460,6 +466,7 @@ class SmsRelaisTest extends TestCase
     public function test_panneau_sms_du_jour_sur_la_page_saisie(): void
     {
         $agent = User::factory()->create(['username' => 'agent', 'role' => 'agent_saisie', 'tete_de_pont_id' => $this->t1->id]);
+        \App\Models\Commercial::create(['nom' => 'Boulaye Coulibaly', 'numero' => '78976000', 'actif' => true]);
         $this->envoyer($this->sms(['expediteur' => '+22378976000', 'message' => 'Retour 280.000f 90967657', 'recu_le' => '2026-11-30T09:58:00Z']), $this->jeton1);
         $this->envoyer($this->sms(['message' => 'SMS de la veille', 'recu_le' => '2026-11-29T18:00:00Z']), $this->jeton1);
         $this->envoyer($this->sms(['message' => 'Autre tete de pont']), $this->jeton2);
@@ -507,5 +514,98 @@ class SmsRelaisTest extends TestCase
         $this->actingAs($admin)->withSession(['ctx_tdp_id' => $this->t2->id])->get(route('admin.relais'))->assertSee('Itel Marché')->assertDontSee('Tecno Awa');
         $this->actingAs($admin)->withSession(['ctx_tdp_id' => $this->t2->id])->delete(route('admin.relais.destroy', $this->tel2))->assertRedirect();
         $this->ping($this->jeton2)->assertStatus(401);
+    }
+
+    public function test_seuls_les_sms_des_numeros_de_l_annuaire_sont_affiches(): void
+    {
+        $agent = User::factory()->create(['username' => 'agent', 'role' => 'agent_saisie', 'tete_de_pont_id' => $this->t1->id]);
+        \App\Models\Pdv::create(['numero' => '75023009', 'actif' => true]);
+        $this->envoyer($this->sms(['expediteur' => '+22375023009', 'message' => 'Retour 50.000 PDV connu', 'recu_le' => '2026-11-30T09:58:00Z']), $this->jeton1);
+        $this->envoyer($this->sms(['expediteur' => '+22399999999', 'message' => 'Numero inconnu', 'recu_le' => '2026-11-30T09:57:00Z']), $this->jeton1);
+        $this->envoyer($this->sms(['expediteur' => 'Promo', 'message' => 'Publicite', 'recu_le' => '2026-11-30T09:56:00Z']), $this->jeton1);
+
+        $this->actingAs($agent)->get('/sms-recus')->assertOk()
+            ->assertSee('Retour 50.000 PDV connu')->assertDontSee('Numero inconnu')->assertDontSee('Publicite')
+            ->assertSee("2 SMS d'autres expéditeurs masqué(s)", false);
+        $this->actingAs($agent)->get('/sms-recus?tous=1')->assertSee('Numero inconnu')->assertSee('Publicite');
+
+        // Panneau « SMS du jour » et alerte « Nouveau SMS » : mêmes règles
+        $this->actingAs($agent)->getJson(route('sms.jour'))->assertJsonCount(1, 'sms')->assertJsonPath('sms.0.message', 'Retour 50.000 PDV connu');
+        $this->actingAs($agent)->getJson(route('sms.nouveaux', ['apres' => 0]))->assertJsonCount(1, 'sms');
+
+        // Un numéro ajouté à l'annuaire fait apparaître ses SMS
+        \App\Models\Pdv::create(['numero' => '99999999', 'actif' => true]);
+        $this->actingAs($agent)->get('/sms-recus')->assertSee('Numero inconnu');
+    }
+
+    public function test_import_annuaire_une_colonne_par_commercial(): void
+    {
+        $admin = User::factory()->create(['username' => 'admin', 'role' => 'admin']);
+        $tdp = User::factory()->create(['username' => 'tdp', 'role' => 'tete_de_pont', 'tete_de_pont_id' => $this->t1->id]);
+        $existant = \App\Models\Commercial::create(['nom' => 'Abdou Tolo', 'numero' => '75023009', 'actif' => true]);
+        \App\Models\Pdv::create(['numero' => '77490108', 'actif' => false]);
+
+        $colonnes = ['columns' => [
+            ['header' => 'Abdou      TOLO   75023009', 'pdvs' => ['77490108', '70153342', '78959837']],
+            ['header' => 'Abdoulaye                  DIA   70707027', 'pdvs' => ['94326196', '91994680', '70153342']],
+            ['header' => 'KEBE MARCHE', 'pdvs' => ['94727876']],
+        ]];
+        // Import unique : Portefeuilles › Mise à jour portefeuille (aperçu, puis application)
+        $this->actingAs($tdp)->postJson(route('admin.portefeuilles.preview'), $colonnes)->assertForbidden();
+        $apercu = $this->actingAs($admin)->postJson(route('admin.portefeuilles.preview'), $colonnes)->assertOk()
+            ->assertJsonPath('columns.0.match.id', $existant->id)   // reconnu par son numéro
+            ->assertJsonPath('columns.1.match', null)
+            ->assertJsonPath('conflictCount', 1);
+        $this->assertSame(0, \App\Models\Pdv::whereKey('94326196')->count()); // l'aperçu ne modifie rien
+        $mappings = ['mappings' => [$existant->id, 'new', 'new']];
+        $this->actingAs($admin)->postJson(route('admin.portefeuilles.apply'), $colonnes + $mappings)->assertOk()
+            ->assertJsonPath('summary.pdv_crees', 5)
+            ->assertJsonPath('summary.commerciaux_crees', 2)
+            ->assertJsonPath('summary.conflits_ignores', 1)
+            ->assertJsonPath('summary.pdv_reactives', 1);
+
+        // Commercial reconnu par son numéro ; les autres créés avec nom et numéro de l'en-tête
+        $this->assertSame($existant->id, \App\Models\Pdv::find('78959837')->commercial_id);
+        $this->assertTrue(\App\Models\Pdv::find('77490108')->actif);
+        $dia = \App\Models\Commercial::where('numero', '70707027')->firstOrFail();
+        $this->assertSame('Abdoulaye                  DIA', $dia->nom);
+        $this->assertSame($dia->id, \App\Models\Pdv::find('94326196')->commercial_id);
+        $this->assertSame('KEBE MARCHE', \App\Models\Pdv::find('94727876')->commercial->nom);
+        // PDV sous deux commerciaux : dans l'annuaire, sans rattachement
+        $this->assertNull(\App\Models\Pdv::find('70153342')->commercial_id);
+
+        // Ré-import : tous les commerciaux sont reconnus
+        $this->actingAs($admin)->postJson(route('admin.portefeuilles.preview'), $colonnes)
+            ->assertJsonPath('columns.1.match.id', $dia->id)->assertJsonPath('columns.2.match.reason', 'Nom identique');
+        // L'annuaire renvoie ce format vers Portefeuilles
+        $this->actingAs($admin)->get(route('admin.pdvs'))->assertOk()->assertSee('Portefeuilles › Mise à jour portefeuille', false)
+            ->assertDontSee('pdvs/import/colonnes', false);
+    }
+
+    public function test_migration_supprime_les_doublons_existants(): void
+    {
+        // Doublons enregistrés avec l'ancienne règle (identifiant du téléphone dans l'empreinte)
+        $ligne = fn (string $id, ?int $tdp, string $message, string $recuLe) => [
+            'tete_de_pont_id' => $tdp, 'expediteur' => '+22376000001', 'message' => $message, 'recu_le' => $recuLe,
+            'empreinte' => hash('sha256', ($tdp ? $tdp . '|' : '') . '+22376000001|' . $message . '|' . $recuLe . '|' . $id),
+            'created_at' => now(), 'updated_at' => now(),
+        ];
+        \Illuminate\Support\Facades\DB::table('sms_recus')->insert([
+            $ligne('a', $this->t1->id, 'Retour 50.000', '2026-11-30 09:00:00'),
+            $ligne('b', $this->t1->id, 'Retour 50.000', '2026-11-30 09:00:00'), // doublon
+            $ligne('c', $this->t1->id, 'Retour 50.000', '2026-11-30 09:00:00'), // doublon
+            $ligne('d', $this->t1->id, 'Retour 50.000', '2026-11-30 09:05:00'), // autre SMS (heure)
+            $ligne('e', $this->t2->id, 'Retour 50.000', '2026-11-30 09:00:00'), // autre tête de pont
+        ]);
+        $premier = SmsRecu::orderBy('id')->first()->id;
+
+        (require database_path('migrations/2026_12_01_000600_dedoublonner_sms_recus.php'))->up();
+
+        $this->assertSame(3, SmsRecu::count());
+        $this->assertTrue(SmsRecu::whereKey($premier)->exists()); // le premier enregistré est gardé
+        // Empreintes recalculées : un nouvel envoi du même SMS est reconnu comme doublon
+        $this->envoyer($this->sms(['expediteur' => '+22376000001', 'message' => 'Retour 50.000', 'recu_le' => '2026-11-30T09:00:00+00:00', 'id' => 'z']), $this->jeton1)
+            ->assertStatus(200)->assertJson(['doublon' => true]);
+        $this->assertSame(3, SmsRecu::count());
     }
 }

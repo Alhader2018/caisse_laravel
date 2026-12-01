@@ -97,7 +97,7 @@
 @if ($auto)
 <script>
   // Ouvert seul (nouvel onglet) : impression immédiate puis fermeture.
-  // Chargé dans un cadre invisible par la page Opérations : c'est elle qui lance l'impression.
+  // Chargé dans un cadre invisible par la page Validation : c'est elle qui lance l'impression.
   if (window.self === window.top) {
     window.addEventListener('load', function () {
       setTimeout(function () { window.print(); }, 150);

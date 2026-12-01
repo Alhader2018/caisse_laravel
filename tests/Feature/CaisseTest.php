@@ -7,6 +7,7 @@ use App\Models\Pdv;
 use App\Models\SessionCaisse;
 use App\Models\TeteDePont;
 use App\Models\User;
+use App\Support\Caisse;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Tests\TestCase;
@@ -362,6 +363,107 @@ class CaisseTest extends TestCase
 
     /* ---------- Pages et droits ---------- */
 
+    public function test_simplifier_masque_les_onglets_du_menu_de_l_utilisateur(): void
+    {
+        $this->actingAs($this->tdp)->get(route('account.simplifier'))->assertOk()->assertSee('Enregistrer mon menu');
+
+        // La tête de pont ne garde que Saisie et Journal
+        $this->actingAs($this->tdp)->put(route('account.simplifier.update'), ['onglets' => ['saisie', 'journal']])
+            ->assertRedirect(route('account.simplifier'));
+        $this->tdp->refresh();
+        $this->assertSame(['saisie', 'journal'], $this->tdp->ongletsVisibles());
+        $this->assertSame('saisie', $this->tdp->routeAccueil()); // « Opérations » masqué → premier onglet affiché
+        $this->actingAs($this->tdp)->get(route('home'))->assertRedirect(route('saisie'));
+
+        $page = $this->actingAs($this->tdp)->get(route('journal'))->assertOk();
+        $page->assertSee('data-tab="saisie"', false)->assertDontSee('data-tab="bilan"', false);
+        // Page masquée toujours accessible ; son onglet s'affiche tant qu'on s'y trouve
+        $this->actingAs($this->tdp)->get(route('bilan'))->assertOk()->assertSee('data-tab="bilan"', false);
+
+        // Les autres utilisateurs ne sont pas concernés
+        $this->actingAs($this->admin)->get(route('journal'))->assertSee('data-tab="bilan"', false);
+
+        // Au moins un onglet ; pas d'onglet hors du rôle
+        $this->actingAs($this->tdp)->put(route('account.simplifier.update'), ['onglets' => []])->assertSessionHasErrors('onglets');
+        $this->actingAs($this->agent)->put(route('account.simplifier.update'), ['onglets' => ['saisie', 'tableau']])->assertSessionHasErrors('onglets.1');
+    }
+
+    public function test_tete_de_pont_choisit_les_types_d_operation_de_ses_agents(): void
+    {
+        $this->open($this->tdp, 100000, 1000000);
+        $autreAgent = User::factory()->create(['username' => 'agent_t2', 'nom' => 'Agent T2', 'role' => 'agent_saisie', 'tete_de_pont_id' => $this->t2->id]);
+
+        // Page réservée à la tête de pont (et à l'admin) ; elle ne liste que ses agents
+        $this->actingAs($this->tdp)->get(route('admin.agents'))->assertOk()->assertSee(route('admin.agents.update', $this->agent), false)
+            ->assertDontSee(route('admin.agents.update', $autreAgent), false);
+        $this->actingAs($this->agent)->get(route('admin.agents'))->assertForbidden();
+        $this->actingAs($this->agent)->put(route('admin.agents.update', $this->agent), ['tuiles' => array_keys(Caisse::TILES)])->assertForbidden();
+        $this->actingAs($this->tdp)->put(route('admin.agents.update', $autreAgent), ['tuiles' => ['achat_uv:especes']])->assertNotFound();
+        $this->actingAs($this->tdp)->put(route('admin.agents.update', $this->tdp2), ['tuiles' => ['achat_uv:especes']])->assertNotFound();
+        $this->actingAs($this->tdp)->put(route('admin.agents.update', $this->agent), ['tuiles' => []])->assertSessionHasErrors('tuiles');
+
+        $this->actingAs($this->tdp)->put(route('admin.agents.update', $this->agent), ['tuiles' => ['reglement_especes:especes', 'achat_uv:credit']])
+            ->assertRedirect(route('admin.agents'));
+        $this->assertSame(['achat_uv:credit', 'reglement_especes:especes'], $this->agent->refresh()->tuilesSaisie());
+
+        // Saisie de l'agent : seules les tuiles autorisées ; la première devient la tuile sélectionnée
+        $page = $this->actingAs($this->agent)->get(route('saisie'))->assertOk();
+        $page->assertSee('data-tile-key="achat_uv:credit"', false)->assertSee('data-tile-key="reglement_especes:especes"', false)
+            ->assertDontSee('data-tile-key="achat_uv:especes"', false)->assertDontSee('data-tile-key="depot_caisse:especes"', false)
+            ->assertSee('name="tile" id="tileInput" value="achat_uv:credit"', false);
+        // Préremplissage (ex. depuis un SMS) vers un type non autorisé : non proposé
+        $this->actingAs($this->agent)->get(route('saisie', ['type_op' => 'achat_uv', 'reglement' => 'especes']))
+            ->assertDontSee('data-tile-key="achat_uv:especes"', false);
+
+        // Type non autorisé refusé par le serveur
+        $avant = Operation::count();
+        $this->op($this->agent, 'achat_uv:especes', 50000)->assertSessionHas('error');
+        $this->assertSame($avant, Operation::count());
+
+        // Type autorisé : en attente dans l'onglet Validation de la tête de pont
+        $this->op($this->agent, 'achat_uv:credit', 50000)->assertSessionHasNoErrors();
+        $op = Operation::latest('id')->firstOrFail();
+        $this->assertSame(['achat_uv', 'credit', 'en_attente'], [$op->type_op, $op->reglement, $op->statut]);
+        $this->actingAs($this->tdp)->get(route('validation'))->assertOk()->assertSee(route('operations.validate', $op), false);
+
+        // La tête de pont garde toutes les tuiles
+        $this->actingAs($this->tdp)->get(route('saisie'))->assertSee('data-tile-key="depot_caisse:especes"', false);
+        $this->actingAs($this->tdp)->post(route('operations.store'), ['tile' => 'depot_caisse:especes', 'montant' => '1000', 'montant_confirme' => '1000'])
+            ->assertSessionHasNoErrors();
+    }
+
+    public function test_tete_de_pont_choisit_l_interface_de_saisie(): void
+    {
+        $this->open($this->tdp, 100000, 1000000);
+        // Interface complète par défaut
+        $this->actingAs($this->agent)->get(route('saisie'))->assertOk()->assertSee('id="opForm"', false)->assertDontSee('id="simpleForm"', false);
+
+        $this->actingAs($this->agent)->put(route('admin.agents.interface'), ['saisie_interface' => 'simple'])->assertForbidden();
+        $this->actingAs($this->tdp)->put(route('admin.agents.interface'), ['saisie_interface' => 'autre'])->assertSessionHasErrors('saisie_interface');
+        $this->actingAs($this->tdp)->put(route('admin.agents.interface'), ['saisie_interface' => 'simple'])->assertRedirect(route('admin.agents'));
+        $this->assertSame('simple', $this->t1->refresh()->saisie_interface);
+
+        // Agent et tête de pont : Téléphone, Type d'opération (types autorisés seulement), Montant, Valider
+        $this->actingAs($this->tdp)->put(route('admin.agents.update', $this->agent), ['tuiles' => ['achat_uv:especes', 'depot_caisse:especes']])
+            ->assertSessionHasNoErrors();
+        $this->agent->refresh();
+        $page = $this->actingAs($this->agent)->get(route('saisie'))->assertOk();
+        $page->assertSee('id="simpleForm"', false)->assertDontSee('id="opForm"', false)
+            ->assertSee('<option value="achat_uv:especes"', false)->assertSee('<option value="depot_caisse:especes"', false)
+            ->assertDontSee('<option value="achat_uv:credit"', false)->assertSee('Valider');
+        $this->actingAs($this->tdp)->get(route('saisie'))->assertSee('<option value="achat_uv:credit"', false);
+
+        // Envoi depuis l'interface simplifiée : en attente chez la tête de pont
+        $this->op($this->agent, 'achat_uv:especes', 50000)->assertSessionHasNoErrors();
+        $this->assertSame('en_attente', Operation::latest('id')->firstOrFail()->statut);
+
+        // Modification : interface complète ; autre tête de pont : non concernée
+        $op = Operation::latest('id')->firstOrFail();
+        $this->actingAs($this->agent)->get(route('saisie', ['edit' => $op->id]))->assertSee('id="opForm"', false);
+        $this->actingAs($this->tdp2)->get(route('saisie'))->assertDontSee('id="simpleForm"', false);
+        $this->actingAs($this->tdp)->get(route('admin.agents'))->assertOk()->assertSee('Interface simplifiée');
+    }
+
     public function test_chaque_profil_voit_ses_pages(): void
     {
         $this->open($this->tdp, 100000, 1000000);
@@ -370,12 +472,12 @@ class CaisseTest extends TestCase
 
         $pages = [
             'admin' => ['saisie', 'journal', 'validation', 'sessions', 'pdv', 'rapprochement', 'reclamations', 'bilan', 'tableau', 'admin.tdps', 'admin.users', 'admin.pdvs', 'admin.audit', 'account.password'],
-            'tdp' => ['saisie', 'journal', 'validation', 'sessions', 'pdv', 'reclamations', 'bilan', 'admin.ticket', 'account.password'],
+            'tdp' => ['saisie', 'journal', 'validation', 'sessions', 'pdv', 'reclamations', 'bilan', 'rapprochement', 'admin.ticket', 'admin.agents', 'account.password', 'account.simplifier'],
             'agent' => ['saisie', 'journal'],
             'consult' => ['journal', 'sessions', 'pdv', 'reclamations', 'bilan', 'tableau'],
         ];
         $forbidden = [
-            'tdp' => ['tableau', 'admin.users', 'admin.tdps', 'admin.audit', 'rapprochement', 'admin.pdvs', 'admin.portefeuilles', 'admin.sauvegardes'],
+            'tdp' => ['tableau', 'admin.users', 'admin.tdps', 'admin.audit', 'admin.pdvs', 'admin.portefeuilles', 'admin.sauvegardes'],
             'agent' => ['validation', 'sessions', 'pdv', 'bilan', 'admin.pdvs', 'reclamations'],
             'consult' => ['saisie', 'validation', 'admin.users'],
         ];
@@ -398,6 +500,46 @@ class CaisseTest extends TestCase
         $this->actingAs($this->tdp2)->get(route('sessions.fiche', $s))->assertForbidden();
         $this->actingAs($this->admin)->withSession(['ctx_tdp_id' => $this->t1->id])->getJson(route('rapprochement.operations'))->assertOk()->assertJsonCount(1, 'operations');
         $this->actingAs($this->agent)->get(route('home'))->assertRedirect(route('saisie'));
+    }
+
+    public function test_parametres_groupes_et_rapprochement_ouvert_a_la_tete_de_pont(): void
+    {
+        // Paramètres en trois blocs pour l'admin ; la tête de pont ne voit que ses réglages
+        $this->actingAs($this->admin)->get(route('account.simplifier'))->assertOk()
+            ->assertSeeInOrder(['Réseau', 'Écran de saisie', 'Comptes', 'Mon menu', 'Système', 'Sauvegardes']);
+        $this->actingAs($this->tdp)->get(route('account.simplifier'))->assertOk()
+            ->assertSee('Écran de saisie')->assertDontSee('Sauvegardes')->assertDontSee('Utilisateurs');
+        $this->actingAs($this->agent)->get(route('account.simplifier'))->assertOk()->assertDontSee('Écran de saisie');
+
+        // Onglets renommés ; rapprochement dans le menu de la tête de pont, limité à SA tête de pont
+        $this->actingAs($this->tdp)->get(route('journal'))->assertSee('data-tab="rapprochement"', false)->assertSee('Validation');
+        $this->open($this->tdp2, 0, 500000);
+        $this->op($this->tdp2, 'achat_uv:especes', 50000, '76000001');
+        $this->actingAs($this->tdp)->withSession(['ctx_tdp_id' => $this->t2->id])
+            ->getJson(route('rapprochement.operations'))->assertOk()
+            ->assertJsonPath('tdp.id', $this->t1->id)->assertJsonCount(0, 'operations');
+        $this->actingAs($this->agent)->get(route('rapprochement'))->assertForbidden();
+    }
+
+    public function test_rapprochement_fournit_les_sms_du_jour(): void
+    {
+        Pdv::create(['numero' => '78953962', 'actif' => true]);
+        $sms = fn (string $exp, string $msg, string $quand, ?int $tdp = null) => \App\Models\SmsRecu::create([
+            'tete_de_pont_id' => $tdp ?? $this->t1->id, 'expediteur' => $exp, 'message' => $msg, 'recu_le' => $quand, 'empreinte' => hash('sha256', $exp . $msg . $quand . $tdp),
+        ]);
+        $sms('+22378953962', 'Retour 500.000 78953962', '2026-11-29 12:27:10');
+        $sms('+22399999999', 'Numero hors annuaire', '2026-11-29 12:00:00');
+        $sms('+22378953962', 'Autre journee', '2026-11-28 12:00:00');
+        $sms('+22378953962', 'Autre tete de pont', '2026-11-29 12:00:00', $this->t2->id);
+
+        $this->actingAs($this->admin)->withSession(['ctx_tdp_id' => $this->t1->id])
+            ->getJson(route('rapprochement.operations', ['journee' => '2026-11-29']))->assertOk()
+            ->assertJsonCount(1, 'sms')
+            ->assertJsonPath('sms.0.heure', '12:27:10')
+            ->assertJsonPath('sms.0.message', 'Retour 500.000 78953962')
+            ->assertJsonPath('tdpNumeros', ['70000001', '70000002']);
+        $this->actingAs($this->admin)->get(route('rapprochement'))->assertOk()
+            ->assertSee('js/sms-analyse.js', false)->assertSee('SMS ↔ relevé')->assertSee('.xls,.xlsx', false);
     }
 
     public function test_montant_en_milliers_doit_etre_confirme(): void
@@ -574,6 +716,65 @@ class CaisseTest extends TestCase
         $page->assertSee('Saisies validées par leur auteur');
         // Seule l'opération au-dessus du seuil (5 M F) est signalée
         $page->assertViewHas('autoValidees', fn ($ops) => $ops->count() === 1 && $ops->first()->pdv_numero === '76000001');
+    }
+
+    public function test_admin_vide_une_session_sans_toucher_aux_sms(): void
+    {
+        $dir = sys_get_temp_dir() . '/caisse_test_vider_' . uniqid();
+        config(['caisse.sauvegarde.dossier' => $dir]);
+
+        $this->open($this->tdp, 100000, 1000000);
+        $this->open($this->tdp2, 0, 0);
+        $this->op($this->tdp, 'achat_uv:especes', 50000, '76000001');
+        $this->op($this->agent, 'achat_uv:especes', 30000, '76000002'); // en attente
+        $this->op($this->tdp, 'envoi_uv:banque', 200000, '', ['mirror_tdp_id' => (string) $this->t2->id]); // réception en attente chez T2
+        $s = $this->sessionT1();
+        \App\Models\Reclamation::create(['numero_dossier' => 'REC-V-1', 'tete_de_pont_id' => $this->t1->id, 'journee' => '2026-11-29',
+            'operation_id' => Operation::where('session_caisse_id', $s->id)->value('id')]);
+        \App\Models\SmsRecu::create(['tete_de_pont_id' => $this->t1->id, 'expediteur' => '+22376000001', 'message' => 'Retour 50.000',
+            'recu_le' => '2026-11-29 07:30:00', 'empreinte' => str_repeat('a', 64)]);
+        $this->assertSame(3, Operation::where('session_caisse_id', $s->id)->count());
+        $this->assertSame(1, Operation::where('tete_de_pont_id', $this->t2->id)->count());
+
+        // Réservé à l'administrateur ; confirmation et mot de passe exigés
+        $this->actingAs($this->tdp)->post(route('sessions.vider', $s), ['confirmation' => 'SUPPRIMER', 'password' => 'password123'])->assertForbidden();
+        $this->actingAs($this->admin)->post(route('sessions.vider', $s), ['confirmation' => 'oui', 'password' => 'password123'])->assertSessionHasErrors('confirmation');
+        $this->actingAs($this->admin)->post(route('sessions.vider', $s), ['confirmation' => 'SUPPRIMER', 'password' => 'faux'])->assertSessionHasErrors('password');
+        $this->assertSame(3, Operation::where('session_caisse_id', $s->id)->count());
+
+        // Session clôturée puis vidée : opérations supprimées, session rouverte, SMS intacts
+        $this->actingAs($this->tdp)->post(route('operations.validate', Operation::where('statut', 'en_attente')->where('tete_de_pont_id', $this->t1->id)->firstOrFail()));
+        $this->close($this->tdp, 130000, 770000, 'test');
+        $this->assertFalse($s->fresh()->isOpen());
+        $this->actingAs($this->admin)->withSession(['ctx_tdp_id' => $this->t1->id])->get(route('sessions'))->assertSee('Vider la session');
+        $this->actingAs($this->tdp)->get(route('sessions'))->assertDontSee('Vider la session');
+
+        $this->actingAs($this->admin)->post(route('sessions.vider', $s), ['confirmation' => 'SUPPRIMER', 'password' => 'password123'])
+            ->assertRedirect(route('sessions'))->assertSessionHasNoErrors()->assertSessionHas('success');
+        $this->assertSame(0, Operation::withTrashed()->where('session_caisse_id', $s->id)->count());
+        $this->assertSame(0, Operation::withTrashed()->where('tete_de_pont_id', $this->t2->id)->count()); // réception en attente effacée
+        $s->refresh();
+        $this->assertTrue($s->isOpen());
+        $this->assertNull($s->solde_ferm_especes);
+        $this->assertSame(100000, (int) $s->solde_ouv_especes);
+        $this->assertSame(1, \App\Models\SmsRecu::count());
+        $this->assertNull(\App\Models\Reclamation::first()->operation_id);
+        $this->assertSame('session.vider', \App\Models\AuditLog::latest('id')->value('action'));
+        $this->assertCount(1, glob("{$dir}/caisse_*.gz"));
+
+        // La saisie reprend sur la même session
+        $this->op($this->tdp, 'achat_uv:especes', 40000, '76000001')->assertSessionHasNoErrors();
+        $this->assertSame(1, Operation::where('session_caisse_id', $s->id)->count());
+
+        // Seule la dernière session peut être vidée
+        $suivante = new SessionCaisse();
+        $suivante->forceFill(['tete_de_pont_id' => $this->t1->id, 'journee' => '2026-11-30', 'statut' => 'fermee'])->save();
+        $this->actingAs($this->admin)->post(route('sessions.vider', $s), ['confirmation' => 'SUPPRIMER', 'password' => 'password123'])
+            ->assertSessionHas('error');
+        $this->assertSame(1, Operation::where('session_caisse_id', $s->id)->count());
+
+        array_map('unlink', glob("{$dir}/*") ?: []);
+        @rmdir($dir);
     }
 
     public function test_purge_des_donnees_de_formation(): void

@@ -45,14 +45,16 @@ class AppServiceProvider extends ServiceProvider
                 ? Operation::where('session_caisse_id', $open->id)->where('statut', 'en_attente')->count()
                 : 0;
 
-            $labels = [
-                'saisie' => 'Saisie', 'sms' => 'SMS reçus', 'journal' => 'Journal', 'validation' => 'Opérations', 'sessions' => 'Sessions',
-                'pdv' => 'Comptes PDV', 'rapprochement' => 'Rapprochement opérateur', 'reclamations' => 'Réclamations',
-                'bilan' => 'Bilan', 'tableau' => 'Tableau de bord',
-            ];
+            // Onglets choisis dans Paramètres › Mon menu ; l'onglet de la page affichée reste visible
+            // (page ouverte par un lien) pour que l'utilisateur sache où il se trouve.
+            $visibles = $user->ongletsVisibles();
             $tabs = [];
             foreach (Caisse::tabsForRole($user->role) as $key) {
-                $tabs[] = ['route' => $key, 'label' => $labels[$key], 'count' => $key === 'validation' ? $pending : 0];
+                $courant = request()->routeIs($key, $key . '.*');
+                if (!in_array($key, $visibles, true) && !$courant) {
+                    continue;
+                }
+                $tabs[] = ['route' => $key, 'label' => Caisse::ONGLETS[$key], 'count' => $key === 'validation' ? $pending : 0];
             }
 
             $view->with([
@@ -64,6 +66,7 @@ class AppServiceProvider extends ServiceProvider
                 'ctxStale' => app(CaisseService::class)->isStale($open),
                 'ctxTodaySession' => $todaySession,
                 'navTabs' => $tabs,
+                'roleTabs' => Caisse::tabsForRole($user->role),
             ]);
         });
     }

@@ -56,7 +56,20 @@ class SaisieController extends Controller
             $prefill['tile'] = (string) session('last_tile');
         }
 
-        $otherTdps = TeteDePont::where('actif', true)->when($tdp, fn ($q) => $q->whereKeyNot($tdp->id))->orderBy('nom')->get();
+        // Types d'opération autorisés à l'agent par sa tête de pont (Paramètres › Écran de saisie).
+        // En modification, le type d'origine reste affiché (il peut être conservé) ; sinon, une tuile non autorisée
+        // (dernière utilisée, préremplissage depuis un SMS…) est remplacée par la première tuile autorisée.
+        $tuiles = $user->tuilesSaisie();
+        if (!in_array($prefill['tile'], $tuiles, true)) {
+            $origine = $editing ? Caisse::tileKey($editing->type_op, $editing->reglement) : null;
+            if ($origine && $prefill['tile'] === $origine) {
+                $tuiles[] = $origine;
+            } else {
+                $prefill['tile'] = $tuiles[0];
+            }
+        }
+
+        $otherTdps =TeteDePont::where('actif', true)->when($tdp, fn ($q) => $q->whereKeyNot($tdp->id))->orderBy('nom')->get();
 
         return view('saisie.index', [
             'tdp' => $tdp,
@@ -68,6 +81,10 @@ class SaisieController extends Controller
             'available' => $available,
             'editing' => $editing,
             'prefill' => $prefill,
+            'tuiles' => $tuiles,
+            // Interface simplifiée choisie par la tête de pont ; une modification garde l'interface complète
+            // (motif, heure, référence…)
+            'interfaceSimple' => $tdp?->saisieSimple() && !$editing,
             'otherTdps' => $otherTdps,
             'clientData' => [
                 'tiles' => Caisse::TILES,

@@ -11,16 +11,51 @@ class User extends Authenticatable
 {
     use HasFactory;
 
-    protected $fillable = ['username', 'nom', 'password', 'role', 'tete_de_pont_id', 'actif'];
+    protected $fillable = ['username', 'nom', 'password', 'role', 'tete_de_pont_id', 'actif', 'onglets_masques', 'tuiles_masquees'];
 
     protected $hidden = ['password', 'remember_token'];
 
     protected function casts(): array
     {
         return [
-            'password' => 'hashed',
-            'actif'    => 'boolean',
+            'password'        => 'hashed',
+            'actif'           => 'boolean',
+            'onglets_masques' => 'array',
+            'tuiles_masquees' => 'array',
         ];
+    }
+
+    /**
+     * Types d'opération (clés de Caisse::TILES) que l'utilisateur peut saisir. Pour un agent de saisie, la tête de pont
+     * les choisit dans Paramètres › Écran de saisie ; les autres profils ont toutes les tuiles. Jamais vide.
+     */
+    public function tuilesSaisie(): array
+    {
+        $toutes = array_keys(Caisse::TILES);
+        if (!$this->isAgent()) {
+            return $toutes;
+        }
+        $visibles = array_values(array_diff($toutes, (array) ($this->tuiles_masquees ?? [])));
+        return $visibles ?: $toutes;
+    }
+
+    /**
+     * Onglets du menu principal affichés pour cet utilisateur : ceux de son rôle, moins ceux qu'il a masqués
+     * dans Paramètres › Mon menu. Jamais vide : si tout est masqué, on garde les onglets du rôle.
+     */
+    public function ongletsVisibles(): array
+    {
+        $role = Caisse::tabsForRole($this->role);
+        $visibles = array_values(array_diff($role, (array) ($this->onglets_masques ?? [])));
+        return $visibles ?: $role;
+    }
+
+    /** Page d'accueil : celle du rôle si son onglet est affiché, sinon le premier onglet affiché. */
+    public function routeAccueil(): string
+    {
+        $defaut = Caisse::defaultRouteForRole($this->role);
+        $visibles = $this->ongletsVisibles();
+        return in_array($defaut, $visibles, true) ? $defaut : $visibles[0];
     }
 
     public function teteDePont(): BelongsTo

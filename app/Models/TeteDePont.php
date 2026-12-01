@@ -9,7 +9,18 @@ class TeteDePont extends Model
 {
     protected $table = 'tetes_de_pont';
 
-    protected $fillable = ['code', 'nom', 'numero', 'sheet_name', 'actif', 'ticket_auto', 'ticket_pied', 'ticket_largeur', 'ticket_tiroir', 'ticket_copies'];
+    protected $fillable = ['code', 'nom', 'numero', 'sheet_name', 'actif', 'ticket_auto', 'ticket_pied', 'ticket_largeur', 'ticket_tiroir', 'ticket_copies', 'saisie_interface'];
+
+    /** Écrans de Saisie au choix de la tête de pont (Paramètres › Écran de saisie). */
+    public const INTERFACES_SAISIE = [
+        'complete' => 'Interface complète',
+        'simple'   => 'Interface simplifiée',
+    ];
+
+    public function saisieSimple(): bool
+    {
+        return $this->saisie_interface === 'simple';
+    }
 
     protected function casts(): array
     {

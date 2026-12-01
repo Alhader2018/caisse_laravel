@@ -17,11 +17,17 @@
             <button type="submit" class="btn btn-primary btn-sm">Enregistrer le PDV</button>
             @if ($editing)<a class="btn btn-sm" href="{{ route('admin.pdvs') }}">Nouveau</a>@endif
             <label class="btn btn-sm" style="cursor:pointer">
-                Importer Excel / CSV
-                <input id="pdvImport" type="file" accept=".xlsx,.csv,.tsv,.txt" style="display:none">
+                Importer l'annuaire (Excel / CSV)
+                <input id="pdvImport" type="file" accept=".xlsx,.xls,.csv,.tsv,.txt" style="display:none">
             </label>
             <span id="pdvImportResult" class="hint" style="margin:0" role="status"></span>
         </div>
+        <p class="hint" style="margin:6px 0 0">
+            Ici : fichier <strong>une ligne par PDV</strong> (numéro, responsable, téléphone).
+            Fichier <strong>une colonne par commercial</strong> (nom et numéro du commercial en 1<sup>re</sup> ligne, ses PDV en dessous) :
+            <a href="{{ route('admin.portefeuilles') }}">Portefeuilles › Mise à jour portefeuille</a> — annuaire et commerciaux mis à jour ensemble, après un aperçu.
+            Les numéros de l'annuaire déterminent aussi les SMS affichés dans « SMS reçus ».
+        </p>
     </form>
 
     <form method="get" action="{{ route('admin.pdvs') }}" class="field" style="margin-bottom:8px">
@@ -56,6 +62,6 @@
 @endsection
 
 @push('scripts')
-<script>window.PDV_IMPORT_URL = @json(route('admin.pdvs.import'));</script>
-<script type="module" src="{{ asset('js/pdv-import.js') }}?v=30"></script>
+<script>window.PDV_IMPORT = @json(['lignesUrl' => route('admin.pdvs.import'), 'portefeuillesUrl' => route('admin.portefeuilles')]);</script>
+<script type="module" src="{{ asset('js/pdv-import.js') }}?v=32"></script>
 @endpush

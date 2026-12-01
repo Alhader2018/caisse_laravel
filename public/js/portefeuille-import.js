@@ -89,7 +89,7 @@ function renderPreview(p) {
   }).join('');
 
   const conflicts = p.conflictCount
-    ? `<div class="pf-alert">⚠ ${nf(p.conflictCount)} PDV figurent chez plusieurs commerciaux : ils seront <strong>laissés tels quels</strong> (à corriger dans le fichier ou à la main).
+    ? `<div class="pf-alert">⚠ ${nf(p.conflictCount)} PDV figurent chez plusieurs commerciaux : ils entrent dans l'annuaire mais <strong>gardent leur commercial actuel</strong> (à corriger dans le fichier ou à la main).
         <ul>${p.conflicts.map((c) => `<li>${esc(c.pdv)} : ${c.columns.map(esc).join(' / ')}</li>`).join('')}${p.conflictCount > p.conflicts.length ? '<li>…</li>' : ''}</ul></div>`
     : '';
 
@@ -130,6 +130,7 @@ async function apply() {
     const j = await post(cfg.applyUrl, { columns, mappings, detach_absent: detach });
     const s = j.summary;
     status.textContent = `Portefeuille mis à jour : ${nf(s.pdv_mis_a_jour)} PDV réaffecté(s), ${nf(s.pdv_crees)} PDV créé(s), ${nf(s.pdv_inchanges)} inchangé(s)`
+      + (s.pdv_reactives ? `, ${nf(s.pdv_reactives)} réactivé(s)` : '')
       + (s.pdv_detaches ? `, ${nf(s.pdv_detaches)} retiré(s)` : '')
       + (s.commerciaux_crees ? `, ${nf(s.commerciaux_crees)} commercial(aux) créé(s)` : '')
       + (s.conflits_ignores ? `, ${nf(s.conflits_ignores)} conflit(s) non traité(s)` : '') + '. Rechargement…';

@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\AccountController;
+use App\Http\Controllers\Admin\AgentsSaisieController;
 use App\Http\Controllers\Admin\AuditController;
 use App\Http\Controllers\Admin\FormationController;
 use App\Http\Controllers\Admin\PdvController;
@@ -36,12 +37,16 @@ Route::middleware('guest')->group(function () {
 });
 
 Route::middleware(['auth', 'role'])->group(function () {
-    Route::get('/', fn () => redirect()->route(Caisse::defaultRouteForRole(auth()->user()->role)))->name('home');
+    Route::get('/', fn () => redirect()->route(auth()->user()->routeAccueil()))->name('home');
     Route::post('/deconnexion', [AuthController::class, 'logout'])->name('logout');
     Route::post('/contexte', [ContextController::class, 'update'])->name('context.update');
 
     Route::get('/compte/mot-de-passe', [AccountController::class, 'edit'])->name('account.password');
     Route::put('/compte/mot-de-passe', [AccountController::class, 'update'])->name('account.password.update');
+
+    // Paramètres › Simplifier : chaque utilisateur choisit les onglets affichés dans son menu
+    Route::get('/compte/simplifier', [AccountController::class, 'simplifier'])->name('account.simplifier');
+    Route::put('/compte/simplifier', [AccountController::class, 'updateSimplifier'])->name('account.simplifier.update');
 
     Route::get('/pdvs.json', [PdvController::class, 'lookup'])->name('pdvs.lookup');
 
@@ -87,6 +92,12 @@ Route::middleware(['auth', 'role'])->group(function () {
     });
 
     Route::middleware('role:admin')->group(function () {
+        // Vider une session (ses opérations) pour reprendre la saisie ; les SMS ne sont pas touchés
+        Route::post('/sessions/{session}/vider', [SessionController::class, 'vider'])->middleware('throttle:6,1')->name('sessions.vider');
+    });
+
+    // Rapprochement avec le relevé opérateur : l'admin (tête de pont choisie en haut) ou la tête de pont, pour SA journée
+    Route::middleware('role:admin,tete_de_pont')->group(function () {
         Route::get('/rapprochement', [RapprochementController::class, 'index'])->name('rapprochement');
         Route::get('/rapprochement/operations.json', [RapprochementController::class, 'operations'])->name('rapprochement.operations');
     });
@@ -120,7 +131,6 @@ Route::middleware(['auth', 'role'])->group(function () {
         Route::get('/pdvs', [PdvController::class, 'index'])->name('pdvs');
         Route::post('/pdvs', [PdvController::class, 'store'])->name('pdvs.store');
         Route::post('/pdvs/import', [PdvController::class, 'import'])->name('pdvs.import');
-
         Route::get('/portefeuilles', [PortefeuilleController::class, 'index'])->name('portefeuilles');
         Route::post('/portefeuilles/commerciaux', [PortefeuilleController::class, 'storeCommercial'])->name('portefeuilles.commercial');
         Route::post('/portefeuilles/commerciaux/{commercial}/pdv', [PortefeuilleController::class, 'attach'])->name('portefeuilles.attach');
@@ -134,6 +144,11 @@ Route::middleware(['auth', 'role'])->group(function () {
         Route::get('/ticket', [TicketController::class, 'settings'])->name('ticket');
         Route::put('/ticket', [TicketController::class, 'updateSettings'])->name('ticket.update');
         Route::get('/ticket/essai', [TicketController::class, 'test'])->name('ticket.test');
+
+        // Types d'opération que chaque agent de saisie de la tête de pont peut saisir
+        Route::get('/agents-saisie', [AgentsSaisieController::class, 'index'])->name('agents');
+        Route::put('/agents-saisie/interface', [AgentsSaisieController::class, 'updateInterface'])->name('agents.interface');
+        Route::put('/agents-saisie/{agent}', [AgentsSaisieController::class, 'update'])->name('agents.update');
 
         // Téléphones « Relais SMS » de la tête de pont (fichier de configuration à importer dans l'application)
         Route::get('/relais-sms', [RelaisController::class, 'index'])->name('relais');

@@ -105,6 +105,23 @@
                     <td class="cell-actions no-print">
                         @if ($isOpen && $canManage)<button type="button" class="btn btn-sm btn-danger" data-open-dialog="closeSessionModal">Fermer</button>@endif
                         <a class="btn-link" href="{{ route('sessions.fiche', $s) }}" target="_blank" rel="noopener">Imprimer</a>
+                        @if ($s->id === $derniereId)
+                            <details class="vider-session">
+                                <summary class="btn btn-sm btn-danger">Vider la session</summary>
+                                <form method="post" action="{{ route('sessions.vider', $s) }}">
+                                    @csrf
+                                    <p>
+                                        Supprime définitivement les <strong>{{ $nbOpsDerniere }} opération(s)</strong> de la session du {{ $s->journeeIso() }}
+                                        (validées, en attente, annulées) pour reprendre la saisie. Les soldes d'ouverture sont gardés
+                                        @if (!$isOpen) et la session est <strong>rouverte</strong>@endif.
+                                        Les <strong>SMS reçus ne sont pas touchés</strong>. Une sauvegarde complète est faite juste avant.
+                                    </p>
+                                    <label>Tapez <strong>SUPPRIMER</strong><input name="confirmation" type="text" autocomplete="off" required></label>
+                                    <label>Votre mot de passe<input name="password" type="password" autocomplete="current-password" required></label>
+                                    <button type="submit" class="btn btn-sm btn-danger">Supprimer les opérations de la session</button>
+                                </form>
+                            </details>
+                        @endif
                     </td>
                 </tr>
             @empty
@@ -115,6 +132,14 @@
     </div>
     @if ($history){{ $history->links() }}@endif
 </section>
+<style>
+    .vider-session { display:inline-block; margin-left:8px; text-align:left; }
+    .vider-session > summary { list-style:none; display:inline-block; cursor:pointer; }
+    .vider-session > summary::-webkit-details-marker { display:none; }
+    .vider-session form { margin-top:8px; padding:10px 12px; border:2px solid var(--danger); border-radius:var(--radius-sm); background:var(--danger-soft); max-width:360px; white-space:normal; display:flex; flex-direction:column; gap:8px; font-size:13px; }
+    .vider-session form p { margin:0; }
+    .vider-session label { display:flex; flex-direction:column; gap:3px; font-weight:600; }
+</style>
 
 @if ($canOpen)
 <dialog id="openSessionModal" class="modal modal-sm">

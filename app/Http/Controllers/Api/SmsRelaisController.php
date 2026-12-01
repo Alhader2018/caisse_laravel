@@ -69,7 +69,7 @@ class SmsRelaisController extends Controller
 
         // firstOrCreate passe par createOrFirst : deux envois simultanés du même SMS ne provoquent pas d'erreur
         $sms = SmsRecu::firstOrCreate(
-            ['empreinte' => SmsRecu::empreinte($tdpId, $expediteur, $message, $recuLe, $data['id'] ?? null)],
+            ['empreinte' => SmsRecu::empreinte($tdpId, $expediteur, $message, $recuLe)],
             ['tete_de_pont_id' => $tdpId, 'relais_telephone_id' => $telephone?->id, 'expediteur' => $expediteur, 'message' => $message, 'recu_le' => $recuLe, 'appareil' => $data['appareil'] ?? null],
         );
 

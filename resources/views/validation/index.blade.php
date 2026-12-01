@@ -1,5 +1,5 @@
 @extends('layouts.app')
-@section('title', 'Opérations')
+@section('title', 'Validation')
 @section('content')
 @use('App\Support\Caisse')
 <section class="tab-panel" data-tab-panel="validation">

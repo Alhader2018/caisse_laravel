@@ -6,6 +6,7 @@ use App\Exceptions\CaisseException;
 use App\Models\AuditLog;
 use App\Models\Operation;
 use App\Models\Pdv;
+use App\Models\Reclamation;
 use App\Models\SessionCaisse;
 use App\Models\TeteDePont;
 use App\Models\User;
@@ -342,6 +343,61 @@ class CaisseService
         });
     }
 
+    /**
+     * Administrateur : efface toutes les opérations d'une session (y compris annulées ou supprimées) pour
+     * reprendre la saisie. La session est conservée avec ses soldes d'ouverture et rouverte si elle était
+     * clôturée. Les SMS reçus ne sont pas touchés. Seule la dernière session d'une tête de pont peut être vidée
+     * (les suivantes reposent sur ses soldes). Partie « réception » d'un transfert encore en attente chez
+     * l'autre tête de pont : effacée aussi ; déjà acceptée : conservée, simplement déliée.
+     *
+     * @return array{operations:int, transferts_effaces:int, transferts_conserves:int, rouverte:bool}
+     */
+    public function viderSession(User $user, SessionCaisse $session): array
+    {
+        if (!$user->isAdmin()) {
+            throw new CaisseException("Seul l'administrateur peut vider une session.");
+        }
+
+        return DB::transaction(function () use ($session) {
+            TeteDePont::whereKey($session->tete_de_pont_id)->lockForUpdate()->firstOrFail();
+            $s = $this->lockSession($session->id);
+            $suivante = SessionCaisse::where('tete_de_pont_id', $s->tete_de_pont_id)->where('journee', '>', $s->journee)->exists();
+            if ($suivante) {
+                throw new CaisseException("Seule la dernière session d'une tête de pont peut être vidée : des sessions plus récentes reposent sur ses soldes.");
+            }
+
+            $ids = Operation::withTrashed()->where('session_caisse_id', $s->id)->pluck('id')->all();
+            $liees = Operation::withTrashed()->where('session_caisse_id', '<>', $s->id)
+                ->where(fn ($q) => $q->whereIn('operation_liee_id', $ids)
+                    ->orWhereIn('id', Operation::withTrashed()->whereIn('id', $ids)->whereNotNull('operation_liee_id')->pluck('operation_liee_id')))
+                ->get();
+            $aEffacer = $liees->where('statut', 'en_attente')->pluck('id')->all();
+            $tous = array_merge($ids, $aEffacer);
+
+            // Liens coupés d'abord (transferts) pour ne heurter aucune clé étrangère
+            Operation::withTrashed()->where(fn ($q) => $q->whereIn('operation_liee_id', $tous)->orWhereIn('id', $tous))
+                ->update(['operation_liee_id' => null]);
+            Reclamation::whereIn('operation_id', $tous)->update(['operation_id' => null]);
+            Operation::withTrashed()->whereIn('id', $tous)->forceDelete();
+
+            $rouverte = !$s->isOpen();
+            if ($rouverte) {
+                $s->forceFill([
+                    'statut' => 'ouverte', 'closed_at' => null, 'closed_by' => null,
+                    'solde_ferm_especes' => null, 'solde_ferm_uv' => null, 'theorique_especes' => null, 'theorique_uv' => null,
+                    'ecart_especes' => null, 'ecart_uv' => null, 'note' => null,
+                ])->save();
+            }
+
+            return [
+                'operations' => count($ids),
+                'transferts_effaces' => count($aEffacer),
+                'transferts_conserves' => $liees->count() - count($aEffacer),
+                'rouverte' => $rouverte,
+            ];
+        });
+    }
+
     public function closeSession(User $user, SessionCaisse $session, int $fermEsp, int $fermUv, ?string $note): SessionCaisse
     {
         if (!$user->canManage()) {
@@ -405,11 +461,20 @@ class CaisseService
      *              heure?:?string, reference_op?:?string, commentaire?:?string, mirror_tdp_id?:?int} $data
      * @return array{operation: Operation, mirror: ?Operation, mirror_message: ?string}
      */
+    /** Agent de saisie : seuls les types d'opération autorisés par sa tête de pont (Paramètres › Écran de saisie). */
+    private function assertTypeAutorise(User $user, string $type, string $reglement): void
+    {
+        if ($user->isAgent() && !in_array(Caisse::tileKey($type, $reglement), $user->tuilesSaisie(), true)) {
+            throw new CaisseException("Type d'opération non autorisé pour votre compte : demandez à votre tête de pont de l'activer (Paramètres › Écran de saisie).");
+        }
+    }
+
     public function createOperation(User $user, int $tdpId, array $data): array
     {
         $this->assertTdpAccess($user, $tdpId);
         $this->assertTdpActive($tdpId);
         $clean = $this->cleanOperationData($data);
+        $this->assertTypeAutorise($user, $clean['type_op'], $clean['reglement']);
 
         return DB::transaction(function () use ($user, $tdpId, $clean, $data) {
             $open = $this->openSession($tdpId);
@@ -507,6 +572,10 @@ class CaisseService
         $this->assertTdpAccess($user, (int) $op->tete_de_pont_id);
         $this->assertTdpActive((int) $op->tete_de_pont_id);
         $clean = $this->cleanOperationData($data);
+        // Le type d'origine peut être conservé ; seul un changement vers un type non autorisé est refusé
+        if (Caisse::tileKey($clean['type_op'], $clean['reglement']) !== Caisse::tileKey((string) $op->type_op, (string) $op->reglement)) {
+            $this->assertTypeAutorise($user, $clean['type_op'], $clean['reglement']);
+        }
         $motif = trim((string) ($data['motif_modification'] ?? ''));
 
         return DB::transaction(function () use ($user, $op, $clean, $motif) {

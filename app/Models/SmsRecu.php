@@ -27,18 +27,25 @@ class SmsRecu extends Model
     }
 
     /**
-     * sha256(expediteur|message|recu_le), précédé de la tête de pont quand le SMS lui est rattaché,
-     * et suivi de l'identifiant du SMS sur le téléphone quand il est fourni : deux SMS identiques
-     * reçus dans la même seconde restent distincts, alors qu'un renvoi du même SMS est reconnu.
+     * sha256(expediteur|message|recu_le), précédé de la tête de pont quand le SMS lui est rattaché.
+     * L'identifiant envoyé par le téléphone n'en fait plus partie : certains téléphones signalent deux fois
+     * le même SMS, et l'application lui donnait alors deux identifiants (doublons dans « SMS reçus »).
+     * Même tête de pont, même expéditeur, même texte, même seconde = un seul SMS.
      */
-    public static function empreinte(?int $tdpId, string $expediteur, string $message, string $recuLe, ?string $idAppareil = null): string
+    /**
+     * Règle unique d'affichage des SMS (page « SMS reçus », alerte « Nouveau SMS », panneau « SMS du jour »,
+     * rapprochement) : seuls les SMS des numéros de l'annuaire — PDV, commerciaux, têtes de pont — sont montrés.
+     */
+    public function estDeLAnnuaire(): bool
+    {
+        return RelaisTelephone::estNumeroConnu($this->expediteur);
+    }
+
+    public static function empreinte(?int $tdpId, string $expediteur, string $message, string $recuLe): string
     {
         $base = $expediteur . '|' . $message . '|' . $recuLe;
         if ($tdpId) {
             $base = $tdpId . '|' . $base;
-        }
-        if ($idAppareil !== null && $idAppareil !== '') {
-            $base .= '|' . $idAppareil;
         }
         return hash('sha256', $base);
     }

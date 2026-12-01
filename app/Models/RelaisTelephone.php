@@ -33,6 +33,13 @@ class RelaisTelephone extends Model
         return array_map('strval', array_keys(self::indexNumerosConnus()));
     }
 
+    /** Expéditeur dont le numéro (8 derniers chiffres) est dans l'annuaire : PDV, commerciaux ou têtes de pont. */
+    public static function estNumeroConnu(string $expediteur): bool
+    {
+        $chiffres = preg_replace('/\D/', '', $expediteur);
+        return strlen($chiffres) >= 8 && isset(self::indexNumerosConnus()[substr($chiffres, -8)]);
+    }
+
     /** @return array<string, true> index des numéros connus (8 derniers chiffres), calculé une fois par requête */
     private static function indexNumerosConnus(): array
     {

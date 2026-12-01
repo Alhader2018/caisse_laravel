@@ -44,6 +44,13 @@ class SmsRecuController extends Controller
             });
         }
 
+        // Seuls les SMS des numéros de l'annuaire (PDV, commerciaux, têtes de pont) sont affichés ;
+        // les autres sont comptés et restent consultables avec « Afficher aussi les autres expéditeurs ».
+        $tous = $request->boolean('tous');
+        $sms = $query->limit(5000)->get();
+        [$annuaire, $autres] = $sms->partition(fn (SmsRecu $s) => $s->estDeLAnnuaire());
+        $smsList = ($tous ? $sms : $annuaire)->take(500)->values();
+
         $dernier = SmsRecu::where('tete_de_pont_id', $tdpId ?? 0)->max('recu_le');
         $tdp = $tdpId ? TeteDePont::find($tdpId) : null;
 
@@ -52,7 +59,9 @@ class SmsRecuController extends Controller
             // Santé du relais : dernier contact de chaque téléphone (SMS ou signal de vie), pas le dernier SMS,
             // pour ne pas alerter à tort la nuit ou pendant une période calme
             'telephones' => $tdp ? $tdp->relaisTelephones()->orderBy('nom')->get() : collect(),
-            'smsList' => $query->limit(500)->get(),
+            'smsList' => $smsList,
+            'tous' => $tous,
+            'nbHorsAnnuaire' => $autres->count(),
             'date' => $date,
             'q' => $q,
             'dernier' => $dernier ? Carbon::parse($dernier) : null,
@@ -73,7 +82,8 @@ class SmsRecuController extends Controller
 
         $sms = [];
         if (is_numeric($apres)) {
-            $sms = $visibles()->where('id', '>', (int) $apres)->orderByDesc('id')->limit(20)->get()
+            $sms = $visibles()->where('id', '>', (int) $apres)->orderByDesc('id')->limit(200)->get()
+                ->filter(fn (SmsRecu $s) => $s->estDeLAnnuaire())->take(20)->values()
                 ->map(fn (SmsRecu $s) => [
                     'id' => $s->id,
                     'heure' => $s->recu_le->format('H:i'),
@@ -92,7 +102,8 @@ class SmsRecuController extends Controller
         $date = now()->toDateString();
         $sms = SmsRecu::query()->visiblesPour($user, Context::tdpId($user))
             ->whereBetween('recu_le', [$date . ' 00:00:00', $date . ' 23:59:59'])
-            ->orderByDesc('recu_le')->orderByDesc('id')->limit(200)->get()
+            ->orderByDesc('recu_le')->orderByDesc('id')->limit(2000)->get()
+            ->filter(fn (SmsRecu $s) => $s->estDeLAnnuaire())->take(200)->values()
             ->map(fn (SmsRecu $s) => [
                 'id' => $s->id,
                 'heure' => $s->recu_le->format('H:i'),

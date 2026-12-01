@@ -27,6 +27,7 @@
     <form method="get" action="{{ route('sms') }}" class="sms-toolbar no-print">
         <input name="date" type="date" value="{{ $date }}" max="{{ now()->toDateString() }}" aria-label="Journée">
         <input name="q" type="search" value="{{ $q }}" placeholder="Rechercher un numéro, un montant…" aria-label="Recherche">
+        @if ($tous)<input type="hidden" name="tous" value="1">@endif
         <button type="submit" class="btn btn-sm btn-primary">Filtrer</button>
         @if ($q !== '' || !$estAujourdhui)<a class="btn btn-sm" href="{{ route('sms') }}">Aujourd'hui</a>@endif
     </form>
@@ -69,6 +70,18 @@
                     <a href="{{ route('admin.relais') }}">Autoriser cet expéditeur</a> s'il s'agit de l'opérateur Mobile Money.
                 @else
                     Prévenez la tête de pont s'il s'agit de l'opérateur Mobile Money.
+                @endif
+            </p>
+        @endif
+        @if ($nbHorsAnnuaire > 0)
+            <p class="hint no-print" style="margin:-6px 0 12px">
+                @if ($tous)
+                    Tous les expéditeurs sont affichés, y compris {{ $nbHorsAnnuaire }} SMS de numéros absents de l'annuaire.
+                    <a href="{{ route('sms', array_filter(['date' => $estAujourdhui ? null : $date, 'q' => $q ?: null])) }}">N'afficher que l'annuaire</a>
+                @else
+                    Seuls les SMS des numéros de l'annuaire (PDV, commerciaux, têtes de pont) sont affichés :
+                    {{ $nbHorsAnnuaire }} SMS d'autres expéditeurs masqué(s).
+                    <a href="{{ route('sms', array_filter(['date' => $estAujourdhui ? null : $date, 'q' => $q ?: null, 'tous' => 1])) }}">Les afficher</a>
                 @endif
             </p>
         @endif

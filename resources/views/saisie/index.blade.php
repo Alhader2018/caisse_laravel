@@ -5,6 +5,7 @@
 @php
     $user = auth()->user();
     $tiles = Caisse::TILES;
+    $tuilesAffichees = array_intersect_key($tiles, array_flip($tuiles));
     $sel = $prefill['tile'];
     $selTile = $tiles[$sel] ?? $tiles['achat_uv:especes'];
     // Session de la veille non clôturée : nouvelle saisie impossible (la modification d'une opération reste permise)
@@ -17,6 +18,9 @@
     // Panneau « SMS du jour » à côté du formulaire (pas en modification, ni dans la fenêtre de la page SMS)
     $panneauSms = !$editing && !request()->boolean('embed') && in_array('sms', Caisse::tabsForRole($user->role), true);
 @endphp
+@if ($interfaceSimple)
+    @include('saisie.simple')
+@else
 <section class="tab-panel" data-tab-panel="saisie">
     @if ($panneauSms)<div class="saisie-et-sms">@endif
     <div class="saisie-container no-print">
@@ -72,8 +76,9 @@
 
             <fieldset style="border:0;padding:0;margin:0;min-width:0" @disabled($locked)>
                 @foreach ([1, 2] as $row)
+                    @continue(!collect($tuilesAffichees)->contains('row', $row))
                     <div class="op-tiles-row">
-                        @foreach ($tiles as $key => $t)
+                        @foreach ($tuilesAffichees as $key => $t)
                             @continue($t['row'] !== $row)
                             <button type="button" class="op-tile op-tile-row{{ $row }} {{ $key === $sel ? 'active' : '' }}" data-tile-key="{{ $key }}" data-accent="{{ $t['accent'] }}">
                                 <span class="op-tile-title">{{ $t['title'] }}</span>
@@ -203,8 +208,10 @@
     .rempli-sms { animation:rempliSms 1.2s ease-out; }
     @keyframes rempliSms { 0% { box-shadow:0 0 0 4px var(--primary); } 100% { box-shadow:0 0 0 0 transparent; } }
 </style>
+@endif
 @endsection
 
+@unless ($interfaceSimple)
 @push('scripts')
 <script>window.SAISIE = @json($clientData);</script>
 <script src="{{ asset('js/saisie.js') }}?v=36" defer></script>
@@ -213,3 +220,4 @@
     <script src="{{ asset('js/sms-panneau.js') }}?v=1" defer data-url="{{ route('sms.jour') }}" data-user="{{ $user->id }}"></script>
 @endif
 @endpush
+@endunless
