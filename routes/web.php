@@ -8,6 +8,7 @@ use App\Http\Controllers\Admin\PdvController;
 use App\Http\Controllers\Admin\PortefeuilleController;
 use App\Http\Controllers\Admin\RelaisController;
 use App\Http\Controllers\Admin\SauvegardeController;
+use App\Http\Controllers\Admin\SocieteController;
 use App\Http\Controllers\Admin\TdpController;
 use App\Http\Controllers\Admin\UserController;
 use App\Http\Controllers\AuthController;
@@ -30,6 +31,9 @@ use Illuminate\Support\Facades\Route;
 // Renouvelle le jeton de sécurité des formulaires d'une page restée ouverte longtemps (évite l'erreur 419).
 Route::get('/jeton', fn () => response()->json(['token' => csrf_token()])
     ->header('Cache-Control', 'no-store'))->name('csrf.refresh');
+
+// Logo de la société (en-tête, page de connexion, tickets) : public, mis en cache par version
+Route::get('/logo', [SocieteController::class, 'logo'])->name('societe.logo');
 
 Route::middleware('guest')->group(function () {
     Route::get('/connexion', [AuthController::class, 'show'])->name('login');
@@ -108,6 +112,9 @@ Route::middleware(['auth', 'role'])->group(function () {
 
     // Administration
     Route::middleware('role:admin')->prefix('admin')->name('admin.')->group(function () {
+        Route::get('/societe', [SocieteController::class, 'index'])->name('societe');
+        Route::post('/societe', [SocieteController::class, 'update'])->name('societe.update');
+
         Route::get('/tetes-de-pont', [TdpController::class, 'index'])->name('tdps');
         Route::post('/tetes-de-pont', [TdpController::class, 'store'])->name('tdps.store');
         Route::put('/tetes-de-pont/{tdp}', [TdpController::class, 'update'])->name('tdps.update');

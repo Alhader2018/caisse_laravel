@@ -8,7 +8,7 @@
     <meta name="csrf-refresh-url" content="{{ route('csrf.refresh') }}">
     <title>@yield('title', 'Caisse UV') · Caisse UV de la tête de pont</title>
     <link rel="icon" type="image/svg+xml" href="{{ asset('icons/icon.svg') }}">
-    <link rel="stylesheet" href="{{ asset('css/app.css') }}?v=41">
+    <link rel="stylesheet" href="{{ asset('css/app.css') }}?v=42">
     @php $modeIntegre = request()->boolean('embed'); @endphp
     @if ($modeIntegre)
         {{-- Page affichée dans une fenêtre d'une autre page (ex. Saisie depuis « SMS reçus ») : sans en-tête ni menus --}}
@@ -28,7 +28,11 @@
             <header id="slimTopbar" class="slim-topbar">
                 <form class="slim-left" method="post" action="{{ route('context.update') }}">
                     @csrf
-                    <span class="slim-brand">Caisse UV</span>
+                    @php($logoSociete = \App\Support\Societe::logoUrl())
+                    <span class="slim-brand">
+                        @if ($logoSociete)<img class="slim-logo" src="{{ $logoSociete }}" alt="">@endif
+                        {{ \App\Support\Societe::nom() ?: 'Caisse UV' }}
+                    </span>
                     <span class="slim-sep">|</span>
                     @unless ($authUser->isAgent())
                         <input class="slim-control" type="date" name="journee" value="{{ $ctxJournee }}" onchange="this.form.submit()" aria-label="Journée" title="Journée">

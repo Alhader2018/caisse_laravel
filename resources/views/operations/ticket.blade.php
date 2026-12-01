@@ -2,6 +2,11 @@
     $essai = $essai ?? false;
     $statut = ['validee' => 'VALIDÉE', 'en_attente' => 'EN ATTENTE', 'annulee' => 'ANNULÉE'][$op->statut] ?? strtoupper((string) $op->statut);
     $valide = $op->validated_at ?? $op->updated_at ?? now();
+    // Mise en page choisie dans Paramètres › Ticket de caisse ; logo et nom de la société dans Paramètres › Société
+    $mp = $tdp ? $tdp->ticketMiseEnPage() : \App\Models\TeteDePont::TICKET_MISE_EN_PAGE;
+    $logoUrl = $mp['logo'] ? \App\Support\Societe::logoUrl() : null;
+    $nomSociete = $mp['nom_societe'] ? \App\Support\Societe::nom() : '';
+    $entete = array_filter(array_map('trim', preg_split('/\R/', (string) $mp['entete'])));
 @endphp
 <!doctype html>
 <html lang="fr">
@@ -27,6 +32,10 @@
         .row > span:last-child { text-align: right; font-weight: 700; word-break: break-word; }
         .amount-label { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
         .amount { font-size: 24px; font-weight: 800; letter-spacing: .01em; }
+        .amount.normal { font-size: 16px; }
+        .logo { display: block; margin: 0 auto 4px; max-height: 40mm; object-fit: contain; filter: grayscale(1) contrast(1.4); }
+        .societe { font-size: 14px; font-weight: 800; text-transform: uppercase; }
+        .entete { font-size: 11px; }
         .status { display: inline-block; margin-top: 4px; padding: 2px 8px; border: 2px solid #000; font-weight: 800; font-size: 13px; }
         .status.annulee { text-decoration: line-through; }
         .foot { margin-top: 8px; font-size: 11px; }
@@ -43,10 +52,15 @@
 @php $copies = \App\Support\EscPosTicket::copies($tdp); @endphp
 @for ($num = 1; $num <= $copies; $num++)
 <div class="ticket">
-    <div class="c tdp">{{ $tdp?->nom ?? 'Caisse UV' }}</div>
-    <div class="c muted">
-        {{ $tdp?->code }}@if ($tdp?->numero) · N° {{ fpdv($tdp->numero) }}@endif
-    </div>
+    @if ($logoUrl)<img class="logo" src="{{ $logoUrl }}" alt="" style="width: {{ (int) $mp['logo_taille'] }}%">@endif
+    @if ($nomSociete !== '')<div class="c societe">{{ $nomSociete }}</div>@endif
+    @if ($mp['nom_tdp'])<div class="c tdp">{{ $tdp?->nom ?? 'Caisse UV' }}</div>@endif
+    @if ($mp['code_numero'])
+        <div class="c muted">
+            {{ $tdp?->code }}@if ($tdp?->numero) · N° {{ fpdv($tdp->numero) }}@endif
+        </div>
+    @endif
+    @foreach ($entete as $ligne)<div class="c entete">{{ $ligne }}</div>@endforeach
 
     <div class="c title">{{ mb_strtoupper($op->fullLabel()) }}<span class="kind">{{ $essai ? "Ticket d'essai" : 'Ticket de validation' }}</span></div>
 
@@ -59,40 +73,42 @@
 
     @if ($op->pdv_numero)
         <div class="row"><span>PDV</span><span>{{ fpdv($op->pdv_numero) }}</span></div>
-        @if ($op->pdv?->responsable)<div class="row"><span>Responsable</span><span>{{ $op->pdv->responsable }}</span></div>@endif
+        @if ($mp['responsable'] && $op->pdv?->responsable)<div class="row"><span>Responsable</span><span>{{ $op->pdv->responsable }}</span></div>@endif
     @else
         <div class="row"><span>Compte</span><span>{{ $op->compte_libelle ?: '—' }}</span></div>
     @endif
     <div class="row"><span>Règlement</span><span>{{ $op->reglementLabel() }}</span></div>
-    @if ($op->reference_op)<div class="row"><span>Réf. opérateur</span><span>{{ $op->reference_op }}</span></div>@endif
+    @if ($mp['reference'] && $op->reference_op)<div class="row"><span>Réf. opérateur</span><span>{{ $op->reference_op }}</span></div>@endif
 
     <div class="sep"></div>
 
     <div class="c">
         <div class="amount-label">Montant</div>
-        <div class="amount">{{ fcfa($op->montant) }}</div>
+        <div class="amount {{ $mp['montant'] === 'normal' ? 'normal' : '' }}">{{ fcfa($op->montant) }}</div>
         <div class="status {{ $op->statut }}">{{ $statut }}</div>
         @if ($op->statut === 'annulee' && $op->motif_annulation)<div class="muted" style="margin-top:3px">Motif : {{ $op->motif_annulation }}</div>@endif
     </div>
 
     <div class="sep"></div>
 
-    @if ($op->createdBy)<div class="row"><span>Saisi par</span><span>{{ $op->createdBy->nom }}</span></div>@endif
-    @if ($op->validatedBy)<div class="row"><span>Validé par</span><span>{{ $op->validatedBy->nom }}</span></div>@endif
-    @if ($op->commentaire)<div class="muted" style="margin-top:3px">{{ $op->commentaire }}</div>@endif
+    @if ($mp['operateurs'] && $op->createdBy)<div class="row"><span>Saisi par</span><span>{{ $op->createdBy->nom }}</span></div>@endif
+    @if ($mp['operateurs'] && $op->validatedBy)<div class="row"><span>Validé par</span><span>{{ $op->validatedBy->nom }}</span></div>@endif
+    @if ($mp['commentaire'] && $op->commentaire)<div class="muted" style="margin-top:3px">{{ $op->commentaire }}</div>@endif
 
     <div class="c foot">
         @if ($tdp?->ticket_pied)<div class="b">{{ $tdp->ticket_pied }}</div>@endif
-        <div>Caisse UV · imprimé le {{ now()->format('d/m/Y H:i') }}</div>
+        @if ($mp['date_impression'])<div>Caisse UV · imprimé le {{ now()->format('d/m/Y H:i') }}</div>@endif
         @if ($copies > 1)<div>Exemplaire {{ $num }}/{{ $copies }}</div>@endif
     </div>
 </div>
 @endfor
 
+@unless ($apercu ?? false)
 <div class="actions">
     <button type="button" onclick="window.print()">Imprimer</button>
     <button type="button" class="sec" onclick="window.close()">Fermer</button>
 </div>
+@endunless
 
 @if ($auto)
 <script>

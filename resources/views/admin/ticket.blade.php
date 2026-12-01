@@ -24,6 +24,72 @@
                 <input id="ticketPied" name="ticket_pied" type="text" maxlength="160" placeholder="Ex. Merci de votre confiance · Service client : 70 00 00 00" value="{{ old('ticket_pied', $tdp->ticket_pied) }}">
             </div>
 
+            @php
+                $mp = $tdp->ticketMiseEnPage();
+                $logoUrl = \App\Support\Societe::logoUrl();
+            @endphp
+            <div class="ticket-mep">
+                <div class="ticket-mep-reglages">
+                    <h3 style="margin:0 0 4px">Mise en page du ticket</h3>
+                    <p class="hint" style="margin:0 0 10px">
+                        @if ($logoUrl)
+                            Logo et nom de la société :
+                            @if (auth()->user()->isAdmin())
+                                <a href="{{ route('admin.societe') }}">Paramètres › Société</a>
+                            @else
+                                réglés par l'administrateur.
+                            @endif
+                        @else
+                            Aucun logo pour l'instant :
+                            @if (auth()->user()->isAdmin())
+                                <a href="{{ route('admin.societe') }}">ajouter le logo de la société</a>
+                            @else
+                                l'administrateur peut l'ajouter.
+                            @endif
+                        @endif
+                    </p>
+
+                    <input type="hidden" name="mp_present" value="1">
+                    <label class="ticket-check">
+                        <input type="checkbox" name="mp_logo" value="1" @checked(old('mp_logo', $mp['logo']))> Imprimer le logo en haut du ticket
+                        @unless ($logoUrl) <span class="hint" style="margin:0">(dès qu'un logo sera ajouté)</span> @endunless
+                    </label>
+                    <div class="field" style="max-width:260px;margin:6px 0 10px">
+                        <label for="mpLogoTaille">Taille du logo</label>
+                        <select id="mpLogoTaille" name="mp_logo_taille">
+                            @foreach ([30 => 'Petit (30 % de la largeur)', 45 => 'Moyen-petit (45 %)', 60 => 'Moyen (60 %)', 80 => 'Grand (80 %)', 100 => 'Toute la largeur'] as $v => $l)
+                                <option value="{{ $v }}" @selected((int) old('mp_logo_taille', $mp['logo_taille']) === $v)>{{ $l }}</option>
+                            @endforeach
+                        </select>
+                    </div>
+
+                    <div class="field" style="max-width:420px;margin-bottom:10px">
+                        <label for="mpEntete">Lignes d'en-tête (adresse, téléphone… 4 lignes au plus)</label>
+                        <textarea id="mpEntete" name="mp_entete" rows="3" maxlength="300" placeholder="Ex. Marché de Médine, Bamako&#10;Tél. 70 00 00 00">{{ old('mp_entete', $mp['entete']) }}</textarea>
+                    </div>
+
+                    <div class="field" style="max-width:260px;margin-bottom:10px">
+                        <label for="mpMontant">Taille du montant</label>
+                        <select id="mpMontant" name="mp_montant">
+                            <option value="grand" @selected(old('mp_montant', $mp['montant']) === 'grand')>Grand (bien visible)</option>
+                            <option value="normal" @selected(old('mp_montant', $mp['montant']) === 'normal')>Normal (ticket plus court)</option>
+                        </select>
+                    </div>
+
+                    <strong style="display:block;margin:4px 0 6px;font-size:14px">Lignes imprimées</strong>
+                    <div class="ticket-mep-lignes">
+                        @foreach (\App\Models\TeteDePont::TICKET_LIGNES as $cle => $libelle)
+                            <label class="ticket-check"><input type="checkbox" name="mp_{{ $cle }}" value="1" @checked(old('mp_' . $cle, $mp[$cle]))> {{ $libelle }}</label>
+                        @endforeach
+                    </div>
+                    <p class="hint" style="margin:8px 0 0">Le type d'opération, le PDV, le montant et le statut sont toujours imprimés.</p>
+                </div>
+                <div class="ticket-mep-apercu">
+                    <strong style="font-size:13px">Aperçu (ticket d'essai, après enregistrement)</strong>
+                    <iframe src="{{ route('admin.ticket.test', ['apercu' => 1]) }}" title="Aperçu du ticket" loading="lazy"></iframe>
+                </div>
+            </div>
+
             <div class="ticket-agent" id="ticketAgent" data-state="checking">
                 <div class="ticket-agent-head">
                     <strong>Impression directe (agent « Caisse UV Print »)</strong>
@@ -78,6 +144,14 @@
         </form>
     @endif
 </section>
+<style>
+    .ticket-mep { display:flex; flex-wrap:wrap; gap:20px; margin:18px 0 6px; padding:14px 0; border-top:1px solid var(--border); border-bottom:1px solid var(--border); }
+    .ticket-mep-reglages { flex:1 1 320px; min-width:0; }
+    .ticket-mep-lignes { display:grid; grid-template-columns:repeat(auto-fill, minmax(230px, 1fr)); gap:4px 12px; }
+    .ticket-mep-apercu { flex:0 0 330px; display:flex; flex-direction:column; gap:6px; }
+    .ticket-mep-apercu iframe { width:330px; height:640px; border:1px solid var(--border); border-radius:var(--radius-sm); background:#eee; }
+    @media (max-width: 760px) { .ticket-mep-apercu, .ticket-mep-apercu iframe { flex-basis:auto; width:100%; } }
+</style>
 @if ($tdp)
 <script src="{{ asset('js/ticket-print.js') }}?v=1"></script>
 <script>

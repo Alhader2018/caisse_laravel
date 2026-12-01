@@ -19,7 +19,7 @@ class EscPosTicket
 
     private string $buf = '';
 
-    public function __construct(private int $cols = 48) {}
+    public function __construct(public readonly int $cols = 48) {}
 
     /** Nombre d'exemplaires imprimés à chaque ticket (réglage de la tête de pont, 1 à 3). */
     public static function copies(?TeteDePont $tdp): int
@@ -46,12 +46,29 @@ class EscPosTicket
         $statut = ['validee' => 'VALIDÉE', 'en_attente' => 'EN ATTENTE', 'annulee' => 'ANNULÉE'][$op->statut] ?? mb_strtoupper((string) $op->statut);
         $valide = $op->validated_at ?? $op->updated_at ?? now();
 
+        $mp = $tdp ? $tdp->ticketMiseEnPage() : TeteDePont::TICKET_MISE_EN_PAGE;
         $t->raw(self::ESC . '@');           // initialisation (texte imprimé en ASCII pur : voir encode())
 
-        $t->align('c')->bold(true)->size(2, 2)->wrap(mb_strtoupper($tdp?->nom ?? 'Caisse UV'))->size(1, 1)->bold(false);
+        $t->align('c');
+        // Logo de la société en image noir et blanc (576 points de large en 80 mm, 384 en 58 mm)
+        if ($mp['logo']) {
+            $logo = Societe::logoEscPos($t->cols <= 32 ? 384 : 576, (int) $mp['logo_taille']);
+            if ($logo !== '') {
+                $t->raw($logo)->feed(1);
+            }
+        }
+        if ($mp['nom_societe'] && Societe::nom() !== '') {
+            $t->bold(true)->wrap(mb_strtoupper(Societe::nom()))->bold(false);
+        }
+        if ($mp['nom_tdp']) {
+            $t->bold(true)->size(2, 2)->wrap(mb_strtoupper($tdp?->nom ?? 'Caisse UV'))->size(1, 1)->bold(false);
+        }
         $sub = trim(($tdp?->code ?? '') . ($tdp?->numero ? ' · N° ' . fpdv($tdp->numero) : ''));
-        if ($sub !== '') {
+        if ($mp['code_numero'] && $sub !== '') {
             $t->wrap($sub);
+        }
+        foreach (array_filter(array_map('trim', preg_split('/\R/', (string) $mp['entete']))) as $ligne) {
+            $t->wrap($ligne);
         }
 
         // Libellé de l'opération en titre, bien visible, pour retrouver et classer le ticket
@@ -67,32 +84,33 @@ class EscPosTicket
 
         if ($op->pdv_numero) {
             $t->row('PDV', fpdv($op->pdv_numero));
-            if ($op->pdv?->responsable) {
+            if ($mp['responsable'] && $op->pdv?->responsable) {
                 $t->row('Responsable', $op->pdv->responsable);
             }
         } else {
             $t->row('Compte', $op->compte_libelle ?: '-');
         }
         $t->row('Règlement', $op->reglementLabel());
-        if ($op->reference_op) {
+        if ($mp['reference'] && $op->reference_op) {
             $t->row('Réf. opérateur', $op->reference_op);
         }
         $t->rule('-');
 
-        $t->align('c')->line('MONTANT')->bold(true)->size(2, 2)->line(fcfa($op->montant))->size(1, 1)
+        $grand = $mp['montant'] !== 'normal';
+        $t->align('c')->line('MONTANT')->bold(true)->size($grand ? 2 : 1, $grand ? 2 : 1)->line(fcfa($op->montant))->size(1, 1)
           ->line('[ ' . $statut . ' ]')->bold(false);
         if ($op->statut === 'annulee' && $op->motif_annulation) {
             $t->wrap('Motif : ' . $op->motif_annulation);
         }
         $t->align('l')->rule('-');
 
-        if ($op->createdBy) {
+        if ($mp['operateurs'] && $op->createdBy) {
             $t->row('Saisi par', $op->createdBy->nom);
         }
-        if ($op->validatedBy) {
+        if ($mp['operateurs'] && $op->validatedBy) {
             $t->row('Validé par', $op->validatedBy->nom);
         }
-        if ($op->commentaire) {
+        if ($mp['commentaire'] && $op->commentaire) {
             $t->wrap($op->commentaire);
         }
 
@@ -100,7 +118,9 @@ class EscPosTicket
         if ($tdp?->ticket_pied) {
             $t->bold(true)->wrap($tdp->ticket_pied)->bold(false);
         }
-        $t->wrap('Caisse UV · imprimé le ' . now()->format('d/m/Y H:i'));
+        if ($mp['date_impression']) {
+            $t->wrap('Caisse UV · imprimé le ' . now()->format('d/m/Y H:i'));
+        }
         if ($total > 1) {
             $t->line('Exemplaire ' . $num . '/' . $total);
         }

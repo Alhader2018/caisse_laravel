@@ -186,6 +186,9 @@ body {
   letter-spacing: 0.01em;
 }
 
+.slim-brand { display: inline-flex; align-items: center; gap: 6px; }
+.slim-logo { height: 22px; max-width: 90px; object-fit: contain; background: #fff; border-radius: 3px; padding: 1px 3px; }
+
 .slim-sep {
   color: #444444;
   user-select: none;

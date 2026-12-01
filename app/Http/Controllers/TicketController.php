@@ -36,20 +36,39 @@ class TicketController extends Controller
             'ticket_pied'    => ['nullable', 'string', 'max:160'],
             'ticket_largeur' => ['nullable', 'integer', 'in:32,42,48'],
             'ticket_copies'  => ['nullable', 'integer', 'between:1,3'],
+            'mp_logo_taille' => ['nullable', 'integer', 'in:30,45,60,80,100'],
+            'mp_montant'     => ['nullable', 'in:grand,normal'],
+            'mp_entete'      => ['nullable', 'string', 'max:300'],
         ]);
+        // Mise en page : cases à cocher (absentes = décochées), taille du logo et du montant, lignes d'en-tête (4 au plus)
+        $miseEnPage = [
+            'logo' => $request->boolean('mp_logo'),
+            'logo_taille' => (int) ($data['mp_logo_taille'] ?? 60),
+            'montant' => $data['mp_montant'] ?? 'grand',
+            'entete' => implode("\n", array_slice(array_values(array_filter(array_map(
+                fn ($l) => mb_substr(trim($l), 0, 60), preg_split('/\R/', (string) ($data['mp_entete'] ?? ''))
+            ))), 0, 4)),
+        ];
+        foreach (array_keys(TeteDePont::TICKET_LIGNES) as $cle) {
+            $miseEnPage[$cle] = $request->boolean('mp_' . $cle);
+        }
+        // Formulaire sans le bloc « Mise en page » (ancienne page encore ouverte) : la mise en page n'est pas touchée
+        if (!$request->boolean('mp_present')) {
+            $miseEnPage = $tdp->ticket_mise_en_page;
+        }
         $tdp->update([
             'ticket_auto'    => $request->boolean('ticket_auto'),
             'ticket_pied'    => trim((string) ($data['ticket_pied'] ?? '')),
             'ticket_largeur' => (int) ($data['ticket_largeur'] ?? 48),
             'ticket_tiroir'  => $request->boolean('ticket_tiroir'),
             'ticket_copies'  => (int) ($data['ticket_copies'] ?? 1),
+            'ticket_mise_en_page' => $miseEnPage,
         ]);
         AuditLog::record($user, 'tdp.ticket', 'tdp', $tdp->id,
             'Ticket après validation : ' . ($tdp->ticket_auto ? 'activé' : 'désactivé'), [], $tdp->id);
 
-        return redirect()->route('admin.ticket')->with('success', $tdp->ticket_auto
-            ? 'Impression automatique du ticket activée.'
-            : 'Impression automatique du ticket désactivée.');
+        return redirect()->route('admin.ticket')->with('success', 'Ticket enregistré (impression automatique '
+            . ($tdp->ticket_auto ? 'activée' : 'désactivée') . '). L\'aperçu montre la nouvelle mise en page.');
     }
 
     public function show(Request $request, Operation $operation)
@@ -88,7 +107,9 @@ class TicketController extends Controller
             return $this->escpos($op, $tdp, true);
         }
 
-        return view('operations.ticket', ['op' => $op, 'tdp' => $tdp, 'auto' => true, 'essai' => true]);
+        // « apercu » : affiché dans la page de réglage, sans impression ni boutons
+        $apercu = $request->boolean('apercu');
+        return view('operations.ticket', ['op' => $op, 'tdp' => $tdp, 'auto' => !$apercu, 'essai' => true, 'apercu' => $apercu]);
     }
 
     /**

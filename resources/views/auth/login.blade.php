@@ -13,10 +13,16 @@
 <body>
 <section class="auth-screen">
     <div class="auth-card">
+        @php($logoSociete = \App\Support\Societe::logoUrl())
         <div class="auth-logo">
-            <img src="{{ asset('icons/icon.svg') }}" alt="Caisse UV">
+            @if ($logoSociete)
+                <img src="{{ $logoSociete }}" alt="{{ \App\Support\Societe::nom() ?: 'Logo' }}" style="object-fit:contain;background:#fff">
+            @else
+                <img src="{{ asset('icons/icon.svg') }}" alt="Caisse UV">
+            @endif
             <div>
-                <h1>Caisse UV de la tête de pont</h1>
+                <h1>{{ \App\Support\Societe::nom() ?: 'Caisse UV de la tête de pont' }}</h1>
+                @if (\App\Support\Societe::nom())<p style="margin:0;font-weight:600">Caisse UV de la tête de pont</p>@endif
                 <p>Registre partagé · Connexion internet requise</p>
             </div>
         </div>

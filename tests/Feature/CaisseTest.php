@@ -158,6 +158,72 @@ class CaisseTest extends TestCase
         $this->assertSame(200000, $op->fresh()->montant);
     }
 
+    public function test_logo_de_la_societe_et_mise_en_page_du_ticket(): void
+    {
+        // Petit logo PNG (noir sur blanc)
+        $img = imagecreatetruecolor(120, 60);
+        imagefill($img, 0, 0, imagecolorallocate($img, 255, 255, 255));
+        imagefilledrectangle($img, 10, 10, 110, 50, imagecolorallocate($img, 0, 0, 0));
+        ob_start();
+        imagepng($img);
+        $png = (string) ob_get_clean();
+        $fichier = \Illuminate\Http\UploadedFile::fake()->createWithContent('logo.png', $png);
+
+        // Réservé à l'administrateur
+        $this->actingAs($this->tdp)->get(route('admin.societe'))->assertForbidden();
+        $this->actingAs($this->admin)->post(route('admin.societe.update'), ['nom' => 'Sydraci Distribution', 'logo' => \Illuminate\Http\UploadedFile::fake()->create('x.pdf', 10, 'application/pdf')])
+            ->assertSessionHasErrors('logo');
+        $this->actingAs($this->admin)->post(route('admin.societe.update'), ['nom' => 'Sydraci Distribution', 'logo' => $fichier])
+            ->assertRedirect(route('admin.societe'));
+        $this->assertTrue(\App\Support\Societe::aUnLogo());
+
+        // Logo servi à tous (page de connexion), affiché dans l'en-tête et sur la page de connexion
+        auth()->logout();
+        $this->get(route('societe.logo'))->assertOk()->assertHeader('Content-Type', 'image/png');
+        $this->get(route('login'))->assertSee('Sydraci Distribution')->assertSee('/logo?v=', false);
+        $this->actingAs($this->tdp)->get(route('journal'))->assertSee('class="slim-logo"', false)->assertSee('Sydraci Distribution');
+
+        // Ticket : logo + nom de la société (HTML), logo en image raster (ESC/POS)
+        $this->open($this->tdp, 100000, 1000000);
+        $this->op($this->tdp, 'achat_uv:especes', 200000, '76000001', ['commentaire' => 'Note visible', 'reference_op' => 'REF-42']);
+        $op = Operation::firstOrFail();
+        $this->actingAs($this->tdp)->get(route('operations.ticket', $op))->assertOk()
+            ->assertSee('class="logo"', false)->assertSee('Sydraci Distribution')->assertSee('Note visible')->assertSee('REF-42');
+        $bin = base64_decode($this->actingAs($this->tdp)->getJson(route('operations.ticket', [$op, 'format' => 'escpos']))->json('data'), true);
+        $this->assertStringContainsString("\x1Dv0\x00", $bin);          // image raster
+        $this->assertStringContainsString('SYDRACI DISTRIBUTION', $bin);
+
+        // Mise en page : logo et lignes masqués, en-tête libre, montant normal
+        $this->actingAs($this->tdp)->put(route('admin.ticket.update'), [
+            'mp_present' => '1', 'mp_logo_taille' => '80', 'mp_montant' => 'normal', 'mp_entete' => "Marché de Médine\nTél. 70 00 00 00",
+            'mp_nom_tdp' => '1', 'mp_code_numero' => '1',
+        ])->assertRedirect();
+        $mp = $this->t1->refresh()->ticketMiseEnPage();
+        $this->assertFalse($mp['logo']);
+        $this->assertFalse($mp['commentaire']);
+        $this->assertSame(80, $mp['logo_taille']);
+        $this->actingAs($this->tdp)->get(route('operations.ticket', $op))->assertOk()
+            ->assertDontSee('class="logo"', false)->assertDontSee('Note visible')->assertDontSee('REF-42')
+            ->assertSee('Marché de Médine')->assertSee('amount normal', false);
+        $bin = base64_decode($this->actingAs($this->tdp)->getJson(route('operations.ticket', [$op, 'format' => 'escpos']))->json('data'), true);
+        $this->assertStringNotContainsString("\x1Dv0\x00", $bin);
+        $this->assertStringContainsString('Marche de Medine', $bin);
+
+        // Ancien formulaire sans le bloc « Mise en page » : la mise en page est conservée
+        $this->actingAs($this->tdp)->put(route('admin.ticket.update'), ['ticket_largeur' => '48'])->assertRedirect();
+        $this->assertSame('normal', $this->t1->refresh()->ticketMiseEnPage()['montant']);
+
+        // Aperçu dans la page de réglage : sans impression automatique ni boutons
+        $this->actingAs($this->tdp)->get(route('admin.ticket'))->assertOk()->assertSee('Mise en page du ticket')->assertSee('apercu=1', false);
+        $this->actingAs($this->tdp)->get(route('admin.ticket.test', ['apercu' => 1]))->assertOk()
+            ->assertDontSee('window.print()', false)->assertSee("Ticket d'essai");
+
+        // Suppression du logo
+        $this->actingAs($this->admin)->post(route('admin.societe.update'), ['nom' => 'Sydraci Distribution', 'supprimer_logo' => '1']);
+        $this->assertFalse(\App\Support\Societe::aUnLogo());
+        $this->get(route('societe.logo'))->assertNotFound();
+    }
+
     public function test_ticket_escpos_pour_l_agent_d_impression(): void
     {
         $this->open($this->tdp, 100000, 1000000);
@@ -456,6 +522,17 @@ class CaisseTest extends TestCase
         // Envoi depuis l'interface simplifiée : en attente chez la tête de pont
         $this->op($this->agent, 'achat_uv:especes', 50000)->assertSessionHasNoErrors();
         $this->assertSame('en_attente', Operation::latest('id')->firstOrFail()->statut);
+
+        // Soldes et journal de la session sous le formulaire : achat espèces en bleu, retour en rouge
+        $this->actingAs($this->tdp)->put(route('admin.agents.update', $this->agent), ['tuiles' => ['achat_uv:especes', 'retour_uv:especes']]);
+        $this->agent->refresh();
+        $this->op($this->agent, 'retour_uv:especes', 20000)->assertSessionHasNoErrors();
+        $page = $this->actingAs($this->agent)->get(route('saisie'))->assertOk()
+            ->assertSee('Solde espèces')->assertSee('Solde UV')->assertSee('Saisies en attente de validation comprises.')
+            ->assertSee('class="sm-j-achat ', false)->assertSee('class="sm-j-retour ', false)
+            ->assertSeeInOrder(['Retour (remboursé en espèces)', 'Achat (payé en espèces)']); // plus récent d'abord
+        $this->assertStringContainsString('Achats espèces : <strong>' . fcfa(50000), $page->getContent());
+        $this->assertStringContainsString('Retours : <strong>' . fcfa(20000), $page->getContent());
 
         // Modification : interface complète ; autre tête de pont : non concernée
         $op = Operation::latest('id')->firstOrFail();

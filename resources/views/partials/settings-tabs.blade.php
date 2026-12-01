@@ -3,6 +3,7 @@
     // Paramètres regroupés en trois blocs ; chacun ne voit que ce que son rôle permet.
     $groupes = array_filter([
         'Réseau' => array_filter([
+            $u->isAdmin() ? ['admin.societe', 'Société'] : null,
             $u->isAdmin() ? ['admin.tdps', 'Têtes de pont'] : null,
             $u->isAdmin() ? ['admin.pdvs', 'Annuaire PDV'] : null,
             $u->isAdmin() ? ['admin.portefeuilles', 'Portefeuilles'] : null,
