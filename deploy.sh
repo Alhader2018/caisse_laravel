@@ -14,13 +14,18 @@ PHP="${PHP:-php}"
 if command -v composer >/dev/null 2>&1; then COMPOSER="composer"; else COMPOSER="$PHP composer.phar"; fi
 
 remettre_en_ligne() { $PHP artisan up >/dev/null 2>&1 || true; }
-trap 'echo "✗ Échec du déploiement (ligne $LINENO) : le site est remis en ligne."; remettre_en_ligne' ERR
+# Caches de routes / configuration / pages vidés : sans eux, Laravel relit les fichiers du code (plus lent mais
+# toujours juste). Un cache resté d'une ancienne version donne « Route [...] not defined » après une mise à jour.
+vider_caches() { $PHP artisan optimize:clear >/dev/null 2>&1 || true; }
+trap 'echo "✗ Échec du déploiement (ligne $LINENO) : caches vidés, le site est remis en ligne."; vider_caches; remettre_en_ligne' ERR
 
 echo "→ Mise en maintenance (les utilisateurs voient une page d'attente)"
 $PHP artisan down --retry=30 || true
 
 echo "→ Récupération du code (branche $(git rev-parse --abbrev-ref HEAD))"
 git pull --ff-only
+# Dès que le nouveau code est là, les anciens caches ne doivent plus servir (même si une étape suivante échoue)
+vider_caches
 
 echo "→ Dépendances PHP"
 $COMPOSER install --no-dev --optimize-autoloader --no-interaction
