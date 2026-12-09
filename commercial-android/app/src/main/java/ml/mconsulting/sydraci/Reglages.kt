@@ -5,15 +5,21 @@ import org.json.JSONArray
 
 /**
  * Réglages persistants de l'application (SharedPreferences privées).
- * Le jeton du téléphone vient du fichier de configuration ; la session (12 h) est ouverte par le code PIN.
+ * Le jeton du téléphone est reçu à l'activation (numéro + code SMS + PIN choisi) ; la session (12 h) est ouverte par le code PIN.
  * Le code PIN lui-même n'est jamais enregistré sur le téléphone.
  */
 class Reglages(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("sydraci", Context.MODE_PRIVATE)
 
+    /** Adresse de l'API de la caisse (fixe ; gardée en réglage pour un éventuel changement de serveur). */
     var url: String
-        get() = prefs.getString("url", "") ?: ""
+        get() = prefs.getString("url", null)?.takeIf { it.startsWith("https://") } ?: URL_CAISSE
         set(v) = prefs.edit().putString("url", v.trim().trimEnd('/')).apply()
+
+    /** Numéro du commercial, qui reçoit le code d'activation par SMS. */
+    var telephone: String
+        get() = prefs.getString("telephone", "") ?: ""
+        set(v) = prefs.edit().putString("telephone", v).apply()
 
     var jeton: String
         get() = prefs.getString("jeton", "") ?: ""
@@ -58,7 +64,13 @@ class Reglages(context: Context) {
         get() = prefs.getLong("arriere_plan", 0L)
         set(v) = prefs.edit().putLong("arriere_plan", v).apply()
 
-    val estConfigure: Boolean get() = url.startsWith("https://") && jeton.length >= 32
+    /** Téléphone activé : il a reçu son jeton après le code SMS. */
+    val estActive: Boolean get() = jeton.length >= 32
+
+    /** Activation à refaire (réinitialisation par la tête de pont, accès retiré) : on oublie le jeton et la session. */
+    fun desactiver() {
+        prefs.edit().remove("jeton").remove("session").remove("session_expire").apply()
+    }
 
     val sessionValide: Boolean get() = session.isNotEmpty() && System.currentTimeMillis() < sessionExpire
 
@@ -75,6 +87,8 @@ class Reglages(context: Context) {
         }
     }
 }
+
+const val URL_CAISSE = "https://caisse.sydraci.ml/api/commercial"
 
 /** Un numéro de PDV (portefeuille ou répertoire du téléphone). */
 data class Contact(val nom: String, val numero: String)

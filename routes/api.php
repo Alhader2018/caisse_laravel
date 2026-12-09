@@ -13,8 +13,12 @@ Route::middleware('throttle:sms-relais')->group(function () {
 });
 
 // Application mobile SYDRACI des commerciaux : demandes d'achat UV et de retrait.
-// Connexion : jeton du téléphone (fichier de configuration) + code PIN à 4 chiffres ; ensuite jeton de session (12 h).
+// Activation (une fois par téléphone) : numéro → code par SMS → code PIN choisi. Ensuite : jeton du téléphone + PIN → session (12 h).
 Route::prefix('commercial')->name('api.commercial.')->group(function () {
+    Route::middleware('throttle:commercial-activation')->group(function () {
+        Route::post('/activation', [CommercialMobileController::class, 'activation'])->name('activation');
+        Route::post('/activation/confirmer', [CommercialMobileController::class, 'confirmerActivation'])->name('activation.confirmer');
+    });
     Route::post('/connexion', [CommercialMobileController::class, 'connexion'])->middleware('throttle:commercial-connexion')->name('connexion');
     Route::middleware('throttle:commercial-mobile')->group(function () {
         Route::get('/moi', [CommercialMobileController::class, 'moi'])->name('moi');

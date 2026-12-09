@@ -9,13 +9,14 @@ use App\Models\Pdv;
 use App\Models\TeteDePont;
 use App\Models\User;
 use App\Services\DemandeSmsService;
+use App\Services\OrangeSmsClient;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
 /**
- * Application mobile des commerciaux : accès (fichier + PIN), API des demandes, SMS Orange à la tête de pont,
+ * Application mobile des commerciaux : accès (activation par SMS + PIN), API des demandes, SMS Orange à la tête de pont,
  * page « Demandes » (filtres, totaux par commercial, validation).
  */
 class AppCommercialTest extends TestCase
@@ -52,16 +53,58 @@ class AppCommercialTest extends TestCase
         parent::tearDown();
     }
 
-    /** Accès créé par la page Paramètres › App commerciaux ; rend [accès, jeton du fichier, PIN]. */
-    private function donnerAcces(Commercial $c, string $pin = '2580', ?User $par = null): array
+    /** SMS « envoyés » pendant le test, sans appeler l'API Orange : [numéro, message]. */
+    private array $smsCaptures = [];
+
+    private function capturerSms(): void
     {
-        $rep = $this->actingAs($par ?? $this->tdp)->post(route('admin.app-commerciaux.store'), ['commercial_id' => $c->id, 'pin' => $pin])->assertOk();
-        $this->assertSame(1, preg_match('#href="data:application/json;base64,([A-Za-z0-9+/=]+)"#', $rep->getContent(), $m));
-        $config = json_decode(base64_decode($m[1]), true);
-        $this->assertSame('sydraci-commercial-config', $config['type']);
-        $this->assertStringEndsWith('/api/commercial', $config['url']);
-        $rep->assertSee($pin);
-        return [AccesMobile::where('commercial_id', $c->id)->firstOrFail(), $config['jeton'], $pin];
+        $test = $this;
+        $this->app->instance(OrangeSmsClient::class, new class($test) extends OrangeSmsClient {
+            public function __construct(private $test) {}
+            public function estConfigure(): bool { return true; }
+            public function send(string $recipient, string $message): array { $this->test->noterSms($recipient, $message); return []; }
+        });
+    }
+
+    public function noterSms(string $numero, string $message): void
+    {
+        $this->smsCaptures[] = [$numero, $message];
+    }
+
+    private function relacherSms(): void
+    {
+        $this->app->forgetInstance(OrangeSmsClient::class);
+    }
+
+    /** Code d'activation du dernier SMS envoyé à ce numéro. */
+    private function dernierCode(string $numero): string
+    {
+        foreach (array_reverse($this->smsCaptures) as [$n, $m]) {
+            if ($n === $numero && preg_match('/code d\'activation est (\d{6})/', $m, $x)) {
+                return $x[1];
+            }
+        }
+        $this->fail("Aucun code envoyé au {$numero}.");
+    }
+
+    private function activer(string $telephone, string $pin = '2580')
+    {
+        AccesMobile::query()->update(['code_envoye_le' => null]); // un code par minute et par numéro : le délai est testé à part
+        $this->capturerSms();
+        $this->postJson('/api/commercial/activation', ['telephone' => $telephone])->assertOk();
+        $r = $this->postJson('/api/commercial/activation/confirmer', ['telephone' => $telephone, 'code' => $this->dernierCode(substr(preg_replace('/\D/', '', $telephone), -8)), 'pin' => $pin, 'appareil' => 'Tecno Spark']);
+        $this->relacherSms();
+        return $r;
+    }
+
+    /** Accès donné par la page Paramètres › App commerciaux, puis activé par SMS ; rend [accès, jeton du téléphone, PIN]. */
+    private function donnerAcces(Commercial $c, string $pin = '2580', ?User $par = null, ?string $telephone = null): array
+    {
+        $telephone ??= $c->telephone ?: $c->numero;
+        $this->actingAs($par ?? $this->tdp)->post(route('admin.app-commerciaux.store'), ['commercial_id' => $c->id, 'telephone' => $telephone])
+            ->assertRedirect(route('admin.app-commerciaux'))->assertSessionHas('success');
+        $jeton = $this->activer($telephone, $pin)->assertOk()->json('jeton');
+        return [AccesMobile::where('commercial_id', $c->id)->firstOrFail(), $jeton, $pin];
     }
 
     private function connexion(string $jeton, string $pin)
@@ -99,26 +142,84 @@ class AppCommercialTest extends TestCase
         $this->connexion('jeton-inconnu', $pin)->assertStatus(401);
     }
 
-    public function test_trois_codes_faux_bloquent_jusqu_au_nouveau_pin(): void
+    public function test_activation_par_sms_puis_pin_choisi_par_le_commercial(): void
+    {
+        $this->actingAs($this->tdp)->post(route('admin.app-commerciaux.store'), ['commercial_id' => $this->badji->id, 'telephone' => '+223 91 96 84 66'])->assertRedirect();
+        $acces = AccesMobile::firstOrFail();
+        $this->assertSame('91968466', $acces->telephone);
+        $this->assertFalse($acces->estActive());
+        $this->actingAs($this->tdp)->get(route('admin.app-commerciaux'))->assertSee("En attente d'activation", false);
+
+        // Numéro inconnu ; SMS non configuré
+        $this->postJson('/api/commercial/activation', ['telephone' => '70112233'])->assertNotFound();
+        $this->postJson('/api/commercial/activation', ['telephone' => '91968466'])->assertStatus(503);
+
+        $this->capturerSms();
+        $this->postJson('/api/commercial/activation', ['telephone' => '91 96 84 66'])->assertOk()->assertJsonPath('message', 'Code envoyé par SMS au 91 96 84 66.');
+        $this->postJson('/api/commercial/activation', ['telephone' => '91968466'])->assertStatus(429); // un code par minute
+        $code = $this->dernierCode('91968466');
+        $this->assertNotSame($code, $acces->fresh()->code_hash);
+
+        $faux = $code === '000000' ? '000001' : '000000';
+        $confirmer = fn (string $c, string $pin = '2580') => $this->postJson('/api/commercial/activation/confirmer', ['telephone' => '91968466', 'code' => $c, 'pin' => $pin]);
+        $confirmer($code, '1234')->assertStatus(422)->assertJsonPath('code', 'pin_simple'); // PIN refusé avant de compter un essai
+        $confirmer($faux)->assertStatus(422)->assertJsonPath('code', 'code_faux')->assertJsonPath('essais_restants', 2);
+        $r = $confirmer($code)->assertOk()->assertJsonPath('commercial.nom', 'Badji');
+        $this->assertTrue($acces->fresh()->estActive());
+        $confirmer($code)->assertStatus(422)->assertJsonPath('code', 'code_expire'); // code à usage unique
+
+        // Ensuite : jeton du téléphone + PIN choisi
+        $this->getJson('/api/commercial/moi', ['Authorization' => 'Bearer ' . $r->json('session')])->assertOk();
+        $this->connexion($r->json('jeton'), '2580')->assertOk();
+        $this->relacherSms();
+    }
+
+    public function test_code_sms_expire_ou_trois_essais_faux(): void
+    {
+        $this->actingAs($this->tdp)->post(route('admin.app-commerciaux.store'), ['commercial_id' => $this->badji->id, 'telephone' => '91968466']);
+        $this->capturerSms();
+        $this->postJson('/api/commercial/activation', ['telephone' => '91968466'])->assertOk();
+        $code = $this->dernierCode('91968466');
+        $faux = $code === '000000' ? '000001' : '000000';
+        $confirmer = fn (string $c) => $this->postJson('/api/commercial/activation/confirmer', ['telephone' => '91968466', 'code' => $c, 'pin' => '2580']);
+        $confirmer($faux)->assertJsonPath('essais_restants', 2);
+        $confirmer($faux)->assertJsonPath('essais_restants', 1);
+        $confirmer($faux)->assertJsonPath('code', 'code_expire');
+        $confirmer($code)->assertJsonPath('code', 'code_expire'); // il faut un nouveau code
+
+        Carbon::setTestNow('2026-12-09 10:17:00');
+        $this->postJson('/api/commercial/activation', ['telephone' => '91968466'])->assertOk();
+        $code = $this->dernierCode('91968466');
+        Carbon::setTestNow('2026-12-09 10:28:00'); // plus de 10 min
+        $confirmer($code)->assertJsonPath('code', 'code_expire');
+        $this->relacherSms();
+    }
+
+    public function test_trois_codes_faux_bloquent_jusqu_a_la_reinitialisation(): void
     {
         [$acces, $jeton, $pin] = $this->donnerAcces($this->badji);
         $this->connexion($jeton, '1111')->assertStatus(422)->assertJsonPath('essais_restants', 2)->assertJsonPath('error', 'Code incorrect : 2 essais restants.');
         $this->connexion($jeton, '1112')->assertStatus(422)->assertJsonPath('essais_restants', 1);
         $this->connexion($jeton, '1113')->assertStatus(423);
         $this->connexion($jeton, $pin)->assertStatus(423); // bon code, mais bloqué
+        $this->capturerSms();
+        $this->postJson('/api/commercial/activation', ['telephone' => '91968466'])->assertStatus(423); // pas de contournement par SMS
+        $this->relacherSms();
+        $this->actingAs($this->tdp)->get(route('admin.app-commerciaux'))->assertSee('Bloqué');
 
-        $rep = $this->actingAs($this->tdp)->post(route('admin.app-commerciaux.pin', $acces), ['pin' => '7391'])->assertOk()->assertSee('7391');
-        $this->connexion($jeton, $pin)->assertStatus(422); // l'ancien code ne marche plus
-        $this->connexion($jeton, '7391')->assertOk();
+        $this->actingAs($this->tdp)->post(route('admin.app-commerciaux.reinitialiser', $acces))->assertRedirect()->assertSessionHas('success');
+        $this->connexion($jeton, $pin)->assertStatus(401)->assertJsonPath('code', 'activation'); // ancien téléphone à réactiver
+        $nouveau = $this->activer('91968466', '7391')->assertOk()->json('jeton');
+        $this->connexion($nouveau, '7391')->assertOk();
     }
 
-    public function test_pin_trop_simple_refuse_et_pin_au_hasard(): void
+    public function test_numero_obligatoire_et_unique(): void
     {
-        $this->actingAs($this->tdp)->post(route('admin.app-commerciaux.store'), ['commercial_id' => $this->badji->id, 'pin' => '1234'])->assertSessionHas('error');
+        $this->actingAs($this->tdp)->post(route('admin.app-commerciaux.store'), ['commercial_id' => $this->badji->id, 'telephone' => '1234'])->assertSessionHasErrors('telephone');
         $this->assertSame(0, AccesMobile::count());
-        $rep = $this->actingAs($this->tdp)->post(route('admin.app-commerciaux.store'), ['commercial_id' => $this->badji->id])->assertOk();
-        $this->assertSame(1, preg_match('#class="am-pin">(\d{4})<#', $rep->getContent(), $m));
-        $this->assertTrue(AccesMobile::pinValide($m[1]));
+        $this->donnerAcces($this->badji);
+        $this->actingAs($this->tdp)->post(route('admin.app-commerciaux.store'), ['commercial_id' => $this->djibo->id, 'telephone' => '91968466'])->assertSessionHas('error');
+        $this->assertSame(1, AccesMobile::count());
     }
 
     public function test_demande_enregistree_avec_reference_et_renvoi_sans_doublon(): void
@@ -256,15 +357,25 @@ class AppCommercialTest extends TestCase
         $this->assertSame(1500000, $page->viewData('totaux')['retrait']);
     }
 
-    public function test_acces_retire_ou_nouveau_fichier_coupe_l_ancien_telephone(): void
+    public function test_nouveau_numero_ou_nouveau_telephone_coupe_l_ancien(): void
     {
         [$acces, $jeton, $pin] = $this->donnerAcces($this->badji);
         $session = $this->connexion($jeton, $pin)->json('session');
-        $this->actingAs($this->tdp)->post(route('admin.app-commerciaux.fichier', $acces))->assertOk();
+
+        // Le même numéro réactivé sur un autre téléphone : l'ancien est coupé
+        $autre = $this->activer('91968466', '8642')->assertOk()->json('jeton');
         $this->connexion($jeton, $pin)->assertStatus(401);
         $this->demande($session)->assertStatus(401); // la session de l'ancien téléphone est fermée aussi
+        $this->connexion($autre, '8642')->assertOk();
+
+        // Numéro changé par la tête de pont : nouvelle activation obligatoire, l'ancien numéro ne reçoit plus de code
+        $this->actingAs($this->tdp)->post(route('admin.app-commerciaux.store'), ['commercial_id' => $this->badji->id, 'telephone' => '65001122'])->assertRedirect();
+        $this->connexion($autre, '8642')->assertStatus(401);
+        $this->postJson('/api/commercial/activation', ['telephone' => '91968466'])->assertNotFound();
+        $this->activer('65001122')->assertOk();
 
         $this->actingAs($this->tdp2)->delete(route('admin.app-commerciaux.destroy', $acces))->assertNotFound();
+        $this->actingAs($this->tdp2)->post(route('admin.app-commerciaux.reinitialiser', $acces))->assertNotFound();
         $this->actingAs($this->tdp)->delete(route('admin.app-commerciaux.destroy', $acces))->assertRedirect(route('admin.app-commerciaux'));
         $this->assertSame(0, AccesMobile::count());
     }
@@ -272,7 +383,7 @@ class AppCommercialTest extends TestCase
     public function test_un_commercial_rattache_a_une_seule_tete_de_pont(): void
     {
         $this->donnerAcces($this->badji);
-        $this->actingAs($this->tdp2)->post(route('admin.app-commerciaux.store'), ['commercial_id' => $this->badji->id, 'pin' => '2580'])->assertSessionHas('error');
+        $this->actingAs($this->tdp2)->post(route('admin.app-commerciaux.store'), ['commercial_id' => $this->badji->id, 'telephone' => '91968466'])->assertSessionHas('error');
         $this->actingAs($this->agent)->get(route('admin.app-commerciaux'))->assertForbidden();
     }
 

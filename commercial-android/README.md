@@ -7,12 +7,14 @@ Application des commerciaux (CI) : demandes d'**Achat UV** et de **Retrait** pou
 - Kotlin, SDK Android uniquement (aucune bibliothèque), minSdk 23, targetSdk 34.
 - Package : `ml.mconsulting.sydraci`. Charte SYDRACI Distribution (marine `#022C7B`, bleu `#0156A7`, orange `#F47D03`).
 
-## Parcours (version 1.1, ultra simple)
+## Parcours (version 1.2, ultra simple)
 
-1. **Configuration** : fichier `.json` téléchargé dans la caisse (*Paramètres › App commerciaux*), ouvert avec
-   l'application. Il contient l'adresse de la caisse et le **jeton du téléphone** ; supprimez-le ensuite.
+1. **Activation (première ouverture)** : le commercial tape **son numéro de téléphone** (celui enregistré par la tête de pont),
+   reçoit un **code à 6 chiffres par SMS** (API Orange, valable 10 min, 3 essais), puis **choisit son code PIN** (tapé deux fois).
+   Plus aucun fichier de configuration : l'adresse de la caisse est fixée dans l'application (`https://caisse.sydraci.ml`).
 2. **Code PIN à 4 chiffres** : logo, nom, clavier. Session de 12 h ; PIN redemandé à chaque ouverture et après
-   5 minutes en arrière-plan ; 3 codes faux bloquent l'application (nouveau PIN donné par la tête de pont).
+   5 minutes en arrière-plan ; **3 codes faux bloquent l'application** : la tête de pont clique sur « Réinitialiser »,
+   puis le commercial refait l'activation par SMS et choisit un nouveau code PIN.
 3. **Accueil** : deux gros boutons **ACHAT UV** et **RETRAIT**, et « Mes demandes du jour ». « Verrouiller » en haut.
 4. **Demande** : numéro du PDV (tapé ou via **Contacts** : portefeuille ★ puis répertoire du téléphone),
    montant, **Envoyer**. Une seule confirmation (avec l'alerte « milliers ? » si le montant est ≤ 25 000 F).
@@ -40,7 +42,9 @@ partent avec la demande. Seuls les numéros maliens valides sont proposés (`+22
 
 | Méthode | Chemin | Authentification | Rôle |
 | --- | --- | --- | --- |
-| POST | `/api/commercial/connexion` | `Bearer <jeton du fichier>` + `{pin, appareil}` | ouvre la session, rend le profil et le portefeuille |
+| POST | `/api/commercial/activation` | aucune | `{telephone}` : envoie le code d'activation par SMS (1 par minute) |
+| POST | `/api/commercial/activation/confirmer` | aucune | `{telephone, code, pin, appareil}` : rend le jeton du téléphone, la session et le profil |
+| POST | `/api/commercial/connexion` | `Bearer <jeton du téléphone>` + `{pin, appareil}` | ouvre la session, rend le profil et le portefeuille |
 | GET | `/api/commercial/moi` | `Bearer <session>` | profil à jour |
 | GET | `/api/commercial/demandes?date=AAAA-MM-JJ` | `Bearer <session>` | demandes du commercial ce jour-là |
 | POST | `/api/commercial/demandes` | `Bearer <session>` | `{type: achat\|retrait, pdv_numero, nom_contact, montant, client_id, cree_le, petit_montant_confirme}` |
@@ -72,9 +76,8 @@ remplacer ce fichier par `app/build/outputs/apk/release/app-release.apk`.
 
 ## Mise en service d'un commercial
 
-1. Caisse → *Paramètres › App commerciaux* (tête de pont ou admin) : choisir le commercial, saisir un PIN
-   (ou le laisser vide : PIN tiré au hasard, affiché **une seule fois**). Les PIN trop simples (0000, 1234…) sont refusés.
-2. Télécharger le fichier de configuration et l'envoyer sur le téléphone du commercial (WhatsApp, câble…).
-3. Installer l'APK, ouvrir le fichier avec SYDRACI, entrer le PIN.
-4. Ensuite : **Nouveau PIN** (oubli ou blocage), **Nouveau fichier** (téléphone changé : l'ancien ne marche plus),
-   **Retirer** (commercial parti).
+1. Caisse → *Paramètres › App commerciaux* (tête de pont ou admin) : choisir le commercial et **son numéro de téléphone**
+   (un numéro par commercial). Les SMS Orange doivent être configurés (*Paramètres › SMS Orange*).
+2. Envoyer le lien de l'APK au commercial ; il l'installe, tape son numéro, reçoit le code par SMS et choisit son PIN.
+3. Ensuite : **Réinitialiser** (PIN oublié, application bloquée, téléphone changé : l'ancien ne marche plus),
+   changer le numéro (nouvelle activation obligatoire), **Retirer** (commercial parti).

@@ -41,6 +41,14 @@ class AppServiceProvider extends ServiceProvider
             $jeton = (string) $request->bearerToken();
             return Limit::perMinute(10)->by($jeton !== '' ? 'cm:' . hash('sha256', $jeton) : 'cm-ip:' . $request->ip());
         });
+        // Activation par SMS : 10 demandes par minute et par adresse IP, 6 par heure et par numéro.
+        RateLimiter::for('commercial-activation', function (Request $request) {
+            $numero = preg_replace('/\D/', '', (string) $request->input('telephone', ''));
+            return [
+                Limit::perMinute(10)->by('ca-ip:' . $request->ip()),
+                Limit::perHour(10)->by('ca-num:' . substr((string) $numero, -8) . ':' . $request->path()),
+            ];
+        });
         RateLimiter::for('commercial-mobile', function (Request $request) {
             $jeton = (string) $request->bearerToken();
             return Limit::perMinute(120)->by($jeton !== '' ? 'cms:' . hash('sha256', $jeton) : 'cms-ip:' . $request->ip());

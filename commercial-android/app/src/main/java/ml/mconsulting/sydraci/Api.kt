@@ -32,6 +32,15 @@ object Api {
         }
     }
 
+    /** Activation, étape 1 : la caisse envoie un code à 6 chiffres par SMS à ce numéro. */
+    fun activation(r: Reglages, telephone: String): Reponse =
+        appel(r, "POST", "/activation", null, JSONObject().put("telephone", telephone))
+
+    /** Activation, étape 2 : code SMS + code PIN choisi → jeton du téléphone et session. */
+    fun confirmerActivation(r: Reglages, telephone: String, code: String, pin: String): Reponse =
+        appel(r, "POST", "/activation/confirmer", null,
+            JSONObject().put("telephone", telephone).put("code", code).put("pin", pin).put("appareil", nomAppareil()))
+
     fun connexion(r: Reglages, pin: String): Reponse =
         appel(r, "POST", "/connexion", r.jeton, JSONObject().put("pin", pin).put("appareil", nomAppareil()))
 
@@ -56,8 +65,8 @@ object Api {
 
     private fun nomAppareil(): String = (Build.MANUFACTURER + " " + Build.MODEL).trim().take(100)
 
-    private fun appel(r: Reglages, methode: String, chemin: String, bearer: String, corps: JSONObject?): Reponse {
-        if (!r.estConfigure) return Reponse(0, null, "Application non configurée : importez le fichier de configuration.")
+    private fun appel(r: Reglages, methode: String, chemin: String, bearer: String?, corps: JSONObject?): Reponse {
+        if (bearer != null && !r.estActive) return Reponse(401, null, "Application à activer avec votre numéro de téléphone.")
         var cnx: HttpURLConnection? = null
         return try {
             cnx = (URL(r.url + chemin).openConnection() as HttpURLConnection).apply {
@@ -66,7 +75,7 @@ object Api {
                 readTimeout = DELAI_MS
                 instanceFollowRedirects = false
                 setRequestProperty("Accept", "application/json")
-                setRequestProperty("Authorization", "Bearer $bearer")
+                if (bearer != null) setRequestProperty("Authorization", "Bearer $bearer")
                 setRequestProperty("User-Agent", "SydraciCommercial/" + BuildConfigLite.VERSION)
                 if (corps != null) {
                     doOutput = true
@@ -79,7 +88,7 @@ object Api {
             val texte = flux?.use { String(it.readBytes(), Charsets.UTF_8) } ?: ""
             val json = try { JSONObject(texte) } catch (e: Exception) { null }
             if (json == null && statut in 300..399) {
-                Reponse(statut, null, "Adresse de la caisse incorrecte (redirection) : importez un nouveau fichier de configuration.")
+                Reponse(statut, null, "Adresse de la caisse incorrecte (redirection) : mettez l’application à jour.")
             } else {
                 Reponse(statut, json, null)
             }
@@ -95,5 +104,5 @@ object Api {
 
 /** Version de l'application envoyée dans l'en-tête User-Agent (sans dépendre de BuildConfig). */
 object BuildConfigLite {
-    const val VERSION = "1.1"
+    const val VERSION = "1.2"
 }

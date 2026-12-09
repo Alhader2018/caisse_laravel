@@ -25,13 +25,6 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- « Ouvrir avec SYDRACI » le fichier de configuration (.json) reçu par WhatsApp, e-mail… -->
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data android:scheme="content" />
-                <data android:mimeType="application/json" />
-            </intent-filter>
         </activity>
 
         <service

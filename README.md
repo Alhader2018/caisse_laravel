@@ -125,7 +125,7 @@ ORANGE_SENDER_NAME=SYDRACI        # nom d'expéditeur validé par Orange (facult
 Sans ces valeurs, les demandes sont enregistrées mais aucun SMS ne part (« SMS désactivé »).
 Le numéro de la tête de pont (fiche tête de pont) reçoit les SMS. Un SMS en échec est renvoyé toutes les
 5 minutes pendant 24 h (5 essais) par `php artisan demandes:renvoyer-sms`, lancé par la tâche Cron ci-dessus.
-Accès des téléphones : *Paramètres › App commerciaux* (PIN à 4 chiffres, fichier de configuration).
+Accès des téléphones : *Paramètres › App commerciaux* (numéro du commercial ; à la première ouverture il reçoit un code d'activation par SMS et choisit son code PIN à 4 chiffres ; 3 codes faux bloquent, la tête de pont réinitialise).
 
 ### Imprimante ticket (agent « Caisse UV Print »)
 Pour imprimer les tickets **sans fenêtre d'impression** (avec coupe du papier et tiroir-caisse),

@@ -43,21 +43,31 @@ import ml.mconsulting.sydraci.Charte.VERT
 /**
  * Application SYDRACI des commerciaux : une seule activité, écrans construits en code (pas de XML).
  *
- *   Configuration (fichier .json) → Code PIN → Accueil (Achat UV / Retrait / Mes demandes)
+ *   Première fois : numéro de téléphone → code reçu par SMS → code PIN choisi (deux fois).
+ *   Ensuite : Code PIN → Accueil (Achat UV / Retrait / Mes demandes)
  *   → Formulaire → Récapitulatif → Résultat (référence de la demande, SMS envoyé à la tête de pont par la caisse).
  */
 class MainActivity : Activity() {
 
-    private enum class Ecran { CONFIGURATION, PIN, ACCUEIL, FORMULAIRE, RESULTAT, HISTORIQUE }
+    private enum class Ecran { NUMERO, CODE_SMS, CHOIX_PIN, CONFIRMATION_PIN, PIN, ACCUEIL, FORMULAIRE, RESULTAT, HISTORIQUE }
 
     private lateinit var reglages: Reglages
-    private var ecran = Ecran.CONFIGURATION
+    private var ecran = Ecran.NUMERO
     private var occupe = false
 
-    // Écran PIN
-    private var pinSaisi = StringBuilder()
-    private var points: List<View> = emptyList()
-    private var messagePin: TextView? = null
+    // Clavier (numéro, code SMS, code PIN)
+    private var saisie = StringBuilder()
+    private var longueurSaisie = 4
+    private var saisieVisible = false
+    private var cases: List<TextView> = emptyList()
+    private var messageClavier: TextView? = null
+    private var boutonValider: Button? = null
+    private var auComplet: (String) -> Unit = {}
+
+    // Activation en cours (rien n'est enregistré avant la réponse de la caisse)
+    private var actTelephone = ""
+    private var actCode = ""
+    private var actPin = ""
 
     // Formulaire en cours (gardé si le commercial part choisir un contact)
     private var typeForm = "achat"
@@ -68,12 +78,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         reglages = Reglages(this)
         window.statusBarColor = MARINE
-        if (!traiterFichier(intent)) demarrer()
-    }
-
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        traiterFichier(intent)
+        demarrer()
     }
 
     override fun onStop() {
@@ -85,9 +90,7 @@ class MainActivity : Activity() {
         super.onRestart()
         // Téléphone posé plus de 5 minutes : on redemande le code PIN
         val depuis = reglages.arrierePlanDepuis
-        if (ecran != Ecran.CONFIGURATION && ecran != Ecran.PIN && depuis > 0 &&
-            System.currentTimeMillis() - depuis > VERROU_MS
-        ) {
+        if (ecran >= Ecran.ACCUEIL && depuis > 0 && System.currentTimeMillis() - depuis > VERROU_MS) {
             afficherPin()
         }
     }
@@ -96,151 +99,148 @@ class MainActivity : Activity() {
     override fun onBackPressed() {
         when (ecran) {
             Ecran.FORMULAIRE, Ecran.RESULTAT, Ecran.HISTORIQUE -> afficherAccueil()
+            Ecran.CODE_SMS -> afficherNumero()
+            Ecran.CHOIX_PIN -> afficherCodeSms()
+            Ecran.CONFIRMATION_PIN -> afficherChoixPin()
             else -> @Suppress("DEPRECATION") super.onBackPressed()
         }
     }
 
     private fun demarrer() {
-        when {
-            !reglages.estConfigure -> afficherConfiguration(null)
-            else -> afficherPin()
-        }
+        if (reglages.estActive) afficherPin() else afficherNumero()
     }
 
-    // ------------------------------------------------------------------ Configuration
+    // ------------------------------------------------------------------ Activation : numéro → code SMS → code PIN
 
-    /** Fichier .json ouvert avec l'application (WhatsApp, e-mail, gestionnaire de fichiers). */
-    private fun traiterFichier(intent: Intent?): Boolean {
-        val uri = intent?.data ?: return false
-        if (intent.action != Intent.ACTION_VIEW) return false
-        importer(uri)
-        return true
+    private fun afficherNumero(message: String? = null) {
+        ecran = Ecran.NUMERO
+        clavier(
+            titre = "Bienvenue sur SYDRACI",
+            consigne = "Tapez votre numéro de téléphone : vous allez recevoir un code par SMS.",
+            longueur = 8, visible = true, message = message,
+            depart = actTelephone.ifEmpty { reglages.telephone },
+            validation = "Recevoir le code par SMS",
+        ) { numero -> demanderCode(numero) }
     }
 
-    private fun importer(uri: Uri) {
-        try {
-            val message = Configuration.importer(this, uri)
-            Toast.makeText(this, message, Toast.LENGTH_LONG).show()
-            afficherPin()
-        } catch (e: Configuration.Invalide) {
-            afficherConfiguration(e.message)
-        }
-    }
-
-    private fun afficherConfiguration(erreur: String?) {
-        ecran = Ecran.CONFIGURATION
-        val (racine, contenu) = page(null)
-        contenu.gravity = Gravity.CENTER_HORIZONTAL
-        contenu.addView(logo(140))
-        contenu.addView(Charte.texte(this, "Bienvenue sur SYDRACI", 22f, MARINE, true).apply { gravity = Gravity.CENTER; setPadding(0, dp(16), 0, dp(8)) })
-        contenu.addView(Charte.texte(this,
-            "Pour relier ce téléphone à la caisse, votre tête de pont vous envoie un fichier de configuration " +
-                "(Paramètres › App commerciaux). Ouvrez-le avec SYDRACI, ou importez-le ici.", 15f, GRIS).apply { gravity = Gravity.CENTER })
-        if (erreur != null) contenu.addView(bandeau(erreur, ROUGE))
-        contenu.addView(Charte.bouton(this, "Importer le fichier de configuration", ORANGE).apply {
-            setOnClickListener {
-                val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                    addCategory(Intent.CATEGORY_OPENABLE)
-                    type = "*/*"
-                    putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/json", "text/plain", "application/octet-stream"))
-                }
-                startActivityForResult(i, CHOIX_FICHIER)
+    private fun demanderCode(numero: String) {
+        occupe = true
+        messageClavier?.text = "Envoi du code…"
+        enFond({ Api.activation(reglages, numero) }) { rep ->
+            occupe = false
+            if (rep.ok) {
+                actTelephone = numero
+                actCode = ""
+                actPin = ""
+                afficherCodeSms(rep.json?.optString("message"))
+            } else if (ecran == Ecran.CODE_SMS) {
+                messageClavier?.text = rep.message
+            } else {
+                afficherNumero(rep.message)
             }
-        })
-        if (reglages.estConfigure) {
-            contenu.addView(Charte.bouton(this, "Annuler", Color.WHITE, MARINE, BORDURE).apply { setOnClickListener { afficherPin() } })
         }
-        setContentView(racine)
     }
 
-    @Deprecated("startActivityForResult suffit : aucune dépendance AndroidX")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        @Suppress("DEPRECATION")
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == CHOIX_FICHIER && resultCode == RESULT_OK) data?.data?.let { importer(it) }
+    private fun afficherCodeSms(message: String? = null) {
+        ecran = Ecran.CODE_SMS
+        clavier(
+            titre = "Code reçu par SMS",
+            consigne = "Tapez les 6 chiffres envoyés au " + Numeros.affiche(actTelephone) + ".",
+            longueur = 6, visible = true, message = message,
+            liens = listOf(
+                "Renvoyer le code" to { if (!occupe) demanderCode(actTelephone) },
+                "Changer de numéro" to { afficherNumero() },
+            ),
+        ) { code ->
+            actCode = code
+            if (actPin.isNotEmpty()) activer() else afficherChoixPin()
+        }
     }
 
-    // ------------------------------------------------------------------ Code PIN
+    private fun afficherChoixPin(message: String? = null) {
+        ecran = Ecran.CHOIX_PIN
+        actPin = ""
+        clavier(
+            titre = "Choisissez votre code PIN",
+            consigne = "4 chiffres, que vous seul connaissez. Il sera demandé à chaque ouverture.",
+            longueur = 4, visible = false, message = message,
+        ) { pin ->
+            if (pinTropSimple(pin)) afficherChoixPin("Code trop simple (1234, 0000…) : choisissez-en un autre.")
+            else afficherConfirmationPin(pin)
+        }
+    }
+
+    private fun afficherConfirmationPin(choisi: String) {
+        ecran = Ecran.CONFIRMATION_PIN
+        clavier(
+            titre = "Retapez votre code PIN",
+            consigne = "Pour être sûr de ne pas vous tromper.",
+            longueur = 4, visible = false,
+        ) { pin ->
+            if (pin != choisi) {
+                afficherChoixPin("Les deux codes sont différents : recommencez.")
+            } else {
+                actPin = pin
+                activer()
+            }
+        }
+    }
+
+    private fun activer() {
+        occupe = true
+        messageClavier?.text = "Activation…"
+        enFond({ Api.confirmerActivation(reglages, actTelephone, actCode, actPin) }) { rep ->
+            occupe = false
+            val json = rep.json
+            if (rep.ok && json != null) {
+                reglages.jeton = json.optString("jeton")
+                reglages.telephone = actTelephone
+                reglages.session = json.optString("session")
+                reglages.sessionExpire = System.currentTimeMillis() + SESSION_MS
+                reglages.arrierePlanDepuis = 0
+                Api.appliquerProfil(reglages, json)
+                actCode = ""
+                actPin = ""
+                Toast.makeText(this, "Téléphone activé. Retenez bien votre code PIN.", Toast.LENGTH_LONG).show()
+                afficherAccueil()
+                envoyerFile(silencieux = true)
+                return@enFond
+            }
+            when (rep.code) {
+                "pin_simple" -> afficherChoixPin(rep.message)
+                "code_faux", "code_expire" -> { actCode = ""; afficherCodeSms(rep.message) }
+                else -> if (rep.reseau) afficherCodeSms(rep.message) else afficherNumero(rep.message)
+            }
+        }
+    }
+
+    /** Même règle que la caisse : pas 4 chiffres identiques, ni 1234 / 4321. */
+    private fun pinTropSimple(pin: String): Boolean =
+        pin.toSet().size == 1 || pin == "1234" || pin == "4321"
+
+    // ------------------------------------------------------------------ Code PIN (chaque ouverture)
 
     private fun afficherPin(message: String? = null) {
         ecran = Ecran.PIN
-        pinSaisi = StringBuilder()
-        val racine = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setBackgroundColor(MARINE)
-            setPadding(dp(24), dp(36), dp(24), dp(20))
-        }
-        racine.addView(FrameLayout(this).apply {
-            background = Charte.arrondi(this@MainActivity, Color.WHITE, 18)
-            setPadding(dp(14), dp(10), dp(14), dp(10))
-            addView(logo(110))
-        })
-        racine.addView(Charte.texte(this, "Bonjour " + reglages.commercial.ifBlank { "" }, 20f, Color.WHITE, true).apply { setPadding(0, dp(18), 0, 0) })
-        if (reglages.teteDePont.isNotBlank()) {
-            racine.addView(Charte.texte(this, "Tête de pont : " + reglages.teteDePont, 14f, Color.parseColor("#B9C8E6")))
-        }
-        racine.addView(Charte.texte(this, "Entrez votre code PIN", 15f, Color.WHITE).apply { setPadding(0, dp(18), 0, dp(10)) })
-
-        val ligne = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-        points = (0 until 4).map {
-            View(this).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(18), dp(18)).apply { setMargins(dp(10), 0, dp(10), 0) }
-            }.also { ligne.addView(it) }
-        }
-        racine.addView(ligne)
-        messagePin = Charte.texte(this, message ?: "", 14f, Color.parseColor("#FFC27A"), true).apply {
-            gravity = Gravity.CENTER
-            setPadding(0, dp(12), 0, dp(6))
-            minHeight = dp(44)
-        }
-        racine.addView(messagePin)
-
-        val touches = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "", "0", "⌫")
-        val clavier = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        touches.chunked(3).forEach { rangee ->
-            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-            rangee.forEach { t ->
-                val b = Button(this).apply {
-                    text = t
-                    textSize = 26f
-                    setTextColor(Color.WHITE)
-                    isAllCaps = false
-                    stateListAnimator = null
-                    background = if (t.isEmpty()) null else Charte.arrondi(this@MainActivity, Color.parseColor("#1A4290"), 40)
-                    layoutParams = LinearLayout.LayoutParams(dp(78), dp(78)).apply { setMargins(dp(12), dp(8), dp(12), dp(8)) }
-                    isEnabled = t.isNotEmpty()
-                    setOnClickListener { touchePin(t) }
-                }
-                r.addView(b)
-            }
-            clavier.addView(r)
-        }
-        racine.addView(clavier)
-        dessinerPoints()
-        setContentView(ScrollView(this).apply { isFillViewport = true; setBackgroundColor(MARINE); addView(racine) })
-    }
-
-    private fun dessinerPoints() {
-        points.forEachIndexed { i, v ->
-            v.background = Charte.arrondi(this, if (i < pinSaisi.length) ORANGE else Color.parseColor("#33FFFFFF"), 9)
-        }
-    }
-
-    private fun touchePin(t: String) {
-        if (occupe) return
-        if (t == "⌫") {
-            if (pinSaisi.isNotEmpty()) pinSaisi.deleteCharAt(pinSaisi.length - 1)
-        } else if (pinSaisi.length < 4) {
-            pinSaisi.append(t)
-        }
-        dessinerPoints()
-        if (pinSaisi.length == 4) verifierPin(pinSaisi.toString())
+        clavier(
+            titre = "Bonjour " + reglages.commercial,
+            consigne = "Entrez votre code PIN",
+            sousTitre = reglages.teteDePont.takeIf { it.isNotBlank() }?.let { "Tête de pont : $it" },
+            longueur = 4, visible = false, message = message,
+            liens = listOf("Code oublié ?" to {
+                AlertDialog.Builder(this)
+                    .setTitle("Code PIN oublié")
+                    .setMessage("Appelez votre tête de pont : elle réinitialise votre accès, puis vous recevez un nouveau code par SMS et choisissez un nouveau code PIN.")
+                    .setPositiveButton("OK", null)
+                    .show()
+                Unit
+            }),
+        ) { pin -> verifierPin(pin) }
     }
 
     private fun verifierPin(pin: String) {
         occupe = true
-        messagePin?.text = "Vérification…"
+        messageClavier?.text = "Vérification…"
         enFond({ Api.connexion(reglages, pin) }) { rep ->
             occupe = false
             if (rep.ok && rep.json != null) {
@@ -250,16 +250,143 @@ class MainActivity : Activity() {
                 reglages.arrierePlanDepuis = 0
                 afficherAccueil()
                 envoyerFile(silencieux = true)
+            } else if (rep.statut == 401) {
+                // Accès réinitialisé par la tête de pont, ou téléphone remplacé : nouvelle activation par SMS
+                reglages.desactiver()
+                afficherNumero(rep.message)
             } else {
-                pinSaisi = StringBuilder()
-                dessinerPoints()
-                messagePin?.text = rep.message
-                if (rep.statut == 401) {
-                    // Jeton remplacé ou accès retiré : un nouveau fichier est nécessaire
-                    afficherConfiguration(rep.message)
-                }
+                viderSaisie()
+                messageClavier?.text = rep.message
             }
         }
+    }
+
+    // ------------------------------------------------------------------ Clavier commun (fond bleu, gros chiffres)
+
+    private fun clavier(
+        titre: String,
+        consigne: String,
+        longueur: Int,
+        visible: Boolean,
+        message: String? = null,
+        sousTitre: String? = null,
+        depart: String = "",
+        validation: String? = null,
+        liens: List<Pair<String, () -> Unit>> = emptyList(),
+        fin: (String) -> Unit,
+    ) {
+        saisie = StringBuilder(depart.filter { it.isDigit() }.take(longueur))
+        longueurSaisie = longueur
+        saisieVisible = visible
+        auComplet = fin
+        val clair = Color.parseColor("#B9C8E6")
+        val racine = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setBackgroundColor(MARINE)
+            setPadding(dp(20), dp(28), dp(20), dp(20))
+        }
+        racine.addView(FrameLayout(this).apply {
+            background = Charte.arrondi(this@MainActivity, Color.WHITE, 18)
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            addView(logo(90))
+        })
+        racine.addView(Charte.texte(this, titre.trim(), 20f, Color.WHITE, true).apply { gravity = Gravity.CENTER; setPadding(0, dp(16), 0, 0) })
+        if (sousTitre != null) racine.addView(Charte.texte(this, sousTitre, 14f, clair).apply { gravity = Gravity.CENTER })
+        racine.addView(Charte.texte(this, consigne, 15f, Color.WHITE).apply { gravity = Gravity.CENTER; setPadding(0, dp(12), 0, dp(10)) })
+
+        // Cases : points pour un code secret, chiffres pour un numéro ou le code SMS
+        val ligne = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        val large = !visible
+        cases = (0 until longueur).map { i ->
+            TextView(this).apply {
+                gravity = Gravity.CENTER
+                textSize = 22f
+                setTypeface(typeface, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                val taille = if (large) dp(18) else dp(32)
+                layoutParams = LinearLayout.LayoutParams(taille, if (large) dp(18) else dp(44)).apply {
+                    val marge = if (large) dp(10) else dp(3)
+                    setMargins(if (visible && longueur == 8 && i % 2 == 0 && i > 0) dp(9) else marge, 0, marge, 0)
+                }
+            }.also { ligne.addView(it) }
+        }
+        racine.addView(ligne)
+        messageClavier = Charte.texte(this, message ?: "", 14f, Color.parseColor("#FFC27A"), true).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(10), 0, dp(4))
+            minHeight = dp(40)
+        }
+        racine.addView(messageClavier)
+
+        val touches = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "", "0", "⌫")
+        touches.chunked(3).forEach { rangee ->
+            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+            rangee.forEach { t ->
+                r.addView(Button(this).apply {
+                    text = t
+                    textSize = 26f
+                    setTextColor(Color.WHITE)
+                    isAllCaps = false
+                    stateListAnimator = null
+                    background = if (t.isEmpty()) null else Charte.arrondi(this@MainActivity, Color.parseColor("#1A4290"), 40)
+                    layoutParams = LinearLayout.LayoutParams(dp(74), dp(74)).apply { setMargins(dp(12), dp(6), dp(12), dp(6)) }
+                    isEnabled = t.isNotEmpty()
+                    setOnClickListener { touche(t) }
+                })
+            }
+            racine.addView(r)
+        }
+        boutonValider = validation?.let { libelle ->
+            Charte.bouton(this, libelle, ORANGE).apply { setOnClickListener { valider() } }.also { racine.addView(it) }
+        }
+        liens.forEach { (libelle, action) ->
+            racine.addView(Charte.texte(this, libelle, 15f, clair, true).apply {
+                gravity = Gravity.CENTER
+                paintFlags = paintFlags or android.graphics.Paint.UNDERLINE_TEXT_FLAG
+                setPadding(dp(12), dp(12), dp(12), dp(4))
+                setOnClickListener { action() }
+            })
+        }
+        dessinerCases()
+        setContentView(ScrollView(this).apply { isFillViewport = true; setBackgroundColor(MARINE); addView(racine) })
+    }
+
+    private fun dessinerCases() {
+        cases.forEachIndexed { i, v ->
+            if (saisieVisible) {
+                v.text = if (i < saisie.length) saisie[i].toString() else ""
+                v.background = Charte.arrondi(this, Color.parseColor(if (i == saisie.length) "#33FFFFFF" else "#1A4290"), 8)
+            } else {
+                v.text = ""
+                v.background = Charte.arrondi(this, if (i < saisie.length) ORANGE else Color.parseColor("#33FFFFFF"), 9)
+            }
+        }
+        boutonValider?.let { it.isEnabled = saisie.length == longueurSaisie; it.alpha = if (it.isEnabled) 1f else 0.5f }
+    }
+
+    private fun viderSaisie() {
+        saisie = StringBuilder()
+        dessinerCases()
+    }
+
+    private fun touche(t: String) {
+        if (occupe) return
+        if (t == "⌫") {
+            if (saisie.isNotEmpty()) saisie.deleteCharAt(saisie.length - 1)
+        } else if (saisie.length < longueurSaisie) {
+            saisie.append(t)
+        }
+        dessinerCases()
+        // Codes : validés dès le dernier chiffre ; numéro : bouton « Recevoir le code »
+        if (saisie.length == longueurSaisie && boutonValider == null) valider()
+    }
+
+    private fun valider() {
+        if (occupe || saisie.length != longueurSaisie) return
+        val valeur = saisie.toString()
+        if (boutonValider == null && !saisieVisible) viderSaisie()
+        auComplet(valeur)
     }
 
     // ------------------------------------------------------------------ Accueil : deux gros boutons, rien d'autre
@@ -736,7 +863,6 @@ class MainActivity : Activity() {
     private fun dp(v: Int): Int = Charte.dp(this, v)
 
     companion object {
-        private const val CHOIX_FICHIER = 11
         private const val DEMANDE_CONTACTS = 12
         private const val VERROU_MS = 5 * 60 * 1000L
         private const val SESSION_MS = 12 * 3600 * 1000L - 5 * 60 * 1000L

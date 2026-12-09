@@ -8,20 +8,24 @@ use Illuminate\Support\Facades\Hash;
 
 /**
  * Accès d'un commercial à l'application mobile SYDRACI.
- *  - le téléphone est identifié par un jeton (fichier de configuration importé une fois) ;
+ *  - la tête de pont donne l'accès en indiquant le numéro de téléphone du commercial ;
+ *  - activation (première fois, ou après réinitialisation) : le commercial tape son numéro, reçoit un code à 6 chiffres
+ *    par SMS (10 min, 3 essais), puis choisit son code PIN ; le téléphone reçoit alors son jeton ;
  *  - à chaque ouverture, le commercial tape son code PIN à 4 chiffres ; la caisse rend un jeton de session (12 h) ;
- *  - 3 codes faux de suite bloquent l'accès jusqu'à ce que la tête de pont réinitialise le PIN.
+ *  - 3 codes PIN faux de suite bloquent l'accès jusqu'à ce que la tête de pont le réinitialise (nouvelle activation par SMS).
  */
 class AccesMobile extends Model
 {
     public const ECHECS_MAX = 3;
     public const SESSION_HEURES = 12;
+    public const CODE_MINUTES = 10;
+    public const CODE_ECHECS_MAX = 3;
 
     protected $table = 'acces_mobiles';
 
-    protected $fillable = ['commercial_id', 'tete_de_pont_id', 'appareil', 'actif'];
+    protected $fillable = ['commercial_id', 'tete_de_pont_id', 'telephone', 'appareil', 'actif'];
 
-    protected $hidden = ['jeton_hash', 'pin_hash', 'session_hash'];
+    protected $hidden = ['jeton_hash', 'pin_hash', 'session_hash', 'code_hash'];
 
     protected function casts(): array
     {
@@ -30,6 +34,9 @@ class AccesMobile extends Model
             'bloque_le' => 'datetime',
             'session_expire_le' => 'datetime',
             'dernier_contact_le' => 'datetime',
+            'code_expire_le' => 'datetime',
+            'code_envoye_le' => 'datetime',
+            'active_le' => 'datetime',
         ];
     }
 
@@ -57,7 +64,69 @@ class AccesMobile extends Model
         return $acces && $acces->session_expire_le?->isFuture() ? $acces : null;
     }
 
-    /** Nouveau jeton de téléphone (ajout, fichier perdu) : l'ancien cesse aussitôt de fonctionner. */
+    public static function parTelephone(string $numero8): ?self
+    {
+        return $numero8 === '' ? null : self::where('telephone', $numero8)->where('actif', true)->first();
+    }
+
+    public function estActive(): bool
+    {
+        return $this->jeton_hash !== null && $this->pin_hash !== null;
+    }
+
+    /** Tire un code d'activation à 6 chiffres (rendu en clair pour le SMS, gardé haché). */
+    public function nouveauCode(): string
+    {
+        $code = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
+        $this->forceFill([
+            'code_hash' => Hash::make($code),
+            'code_expire_le' => now()->addMinutes(self::CODE_MINUTES),
+            'code_echecs' => 0,
+            'code_envoye_le' => now(),
+        ])->save();
+        return $code;
+    }
+
+    /** Vérifie le code SMS : 'ok', 'expire' (absent, périmé ou 3 essais faux) ou 'faux'. */
+    public function verifierCode(string $code): string
+    {
+        if (!$this->code_hash || !$this->code_expire_le?->isFuture()) {
+            return 'expire';
+        }
+        if (!Hash::check($code, $this->code_hash)) {
+            $echecs = $this->code_echecs + 1;
+            $fini = $echecs >= self::CODE_ECHECS_MAX;
+            $this->forceFill(['code_echecs' => $echecs] + ($fini ? ['code_hash' => null, 'code_expire_le' => null] : []))->save();
+            return $fini ? 'expire' : 'faux';
+        }
+        return 'ok';
+    }
+
+    public function essaisCodeRestants(): int
+    {
+        return max(0, self::CODE_ECHECS_MAX - $this->code_echecs);
+    }
+
+    /** Activation réussie : nouveau jeton pour ce téléphone (l'ancien ne marche plus), PIN choisi, session ouverte. */
+    public function activer(string $pin, string $appareil): array
+    {
+        $jeton = $this->genererJeton();
+        $this->forceFill(['code_hash' => null, 'code_expire_le' => null, 'code_echecs' => 0, 'active_le' => now(), 'appareil' => $appareil])->save();
+        $this->definirPin($pin);
+        return [$jeton, $this->ouvrirSession($pin)];
+    }
+
+    /** Tête de pont : oubli du PIN, blocage, nouveau téléphone. Le commercial refait l'activation par SMS. */
+    public function reinitialiser(): void
+    {
+        $this->forceFill([
+            'jeton_hash' => null, 'pin_hash' => null, 'pin_echecs' => 0, 'bloque_le' => null,
+            'session_hash' => null, 'session_expire_le' => null,
+            'code_hash' => null, 'code_expire_le' => null, 'code_echecs' => 0, 'active_le' => null,
+        ])->save();
+    }
+
+    /** Nouveau jeton de téléphone : l'ancien cesse aussitôt de fonctionner. */
     public function genererJeton(): string
     {
         $jeton = bin2hex(random_bytes(32));
@@ -112,20 +181,5 @@ class AccesMobile extends Model
         if (!$this->dernier_contact_le || $this->dernier_contact_le->lt(now()->subMinute())) {
             $this->forceFill(['dernier_contact_le' => now()])->saveQuietly();
         }
-    }
-
-    /** Contenu du fichier de configuration à importer dans l'application (adresse + jeton du téléphone). */
-    public function configuration(string $jeton): array
-    {
-        $this->loadMissing('commercial', 'teteDePont');
-        return [
-            'type' => 'sydraci-commercial-config',
-            'version' => 1,
-            'url' => url('/api/commercial'),
-            'jeton' => $jeton,
-            'commercial' => $this->commercial?->nom,
-            'numero' => $this->commercial?->numero,
-            'tete_de_pont' => $this->teteDePont?->nom,
-        ];
     }
 }

@@ -9,6 +9,7 @@ use App\Models\Demande;
 use App\Models\Pdv;
 use App\Services\CaisseService;
 use App\Services\DemandeSmsService;
+use App\Services\OrangeSmsClient;
 use App\Support\Caisse;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
@@ -20,6 +21,8 @@ use Illuminate\Support\Facades\Validator;
 /**
  * API de l'application mobile SYDRACI des commerciaux.
  *
+ *  POST /api/commercial/activation            {telephone}                     → envoie un code à 6 chiffres par SMS à ce numéro
+ *  POST /api/commercial/activation/confirmer  {telephone, code, pin, appareil?} → {jeton, session, commercial, …} (PIN choisi)
  *  POST /api/commercial/connexion   Bearer <jeton du téléphone>, {pin}  → {session, commercial, tete_de_pont, portefeuille}
  *  GET  /api/commercial/moi         Bearer <session>                     → même profil (portefeuille à jour)
  *  POST /api/commercial/demandes    Bearer <session>, {type, pdv_numero, montant, nom_contact?, client_id, cree_le?, petit_montant_confirme?}
@@ -30,17 +33,84 @@ use Illuminate\Support\Facades\Validator;
  */
 class CommercialMobileController extends Controller
 {
+    private const BLOQUE = 'Application bloquée après 3 codes faux : appelez votre tête de pont pour la débloquer.';
+
+    /** Étape 1 de l'activation : le commercial tape son numéro, la caisse lui envoie un code par SMS. */
+    public function activation(Request $request, OrangeSmsClient $sms): JsonResponse
+    {
+        $numero = self::numero8((string) $request->input('telephone', ''));
+        if (!preg_match('/^[5-9]\d{7}$/', $numero)) {
+            return $this->erreur('Numéro invalide : 8 chiffres, par exemple 91 96 84 66.', 422);
+        }
+        $acces = AccesMobile::parTelephone($numero);
+        if (!$acces || !$this->actif($acces)) {
+            return $this->erreur('Ce numéro n’a pas accès à l’application : demandez-le à votre tête de pont.', 404);
+        }
+        if ($acces->estBloque()) {
+            return $this->erreur(self::BLOQUE, 423);
+        }
+        if ($acces->code_envoye_le && $acces->code_envoye_le->gt(now()->subMinute())) {
+            return $this->erreur('Un code vient d’être envoyé : attendez une minute avant d’en demander un autre.', 429);
+        }
+        if (!OrangeSmsClient::estActif() || !$sms->estConfigure()) {
+            return $this->erreur('Envoi des SMS indisponible : appelez votre tête de pont.', 503);
+        }
+        $code = $acces->nouveauCode();
+        try {
+            $sms->send($numero, "SYDRACI : votre code d'activation est {$code} (valable " . AccesMobile::CODE_MINUTES . ' min). Ne le donnez à personne.');
+        } catch (\Throwable $e) {
+            $acces->forceFill(['code_hash' => null, 'code_expire_le' => null, 'code_envoye_le' => null])->save();
+            report($e);
+            return $this->erreur('Le SMS n’a pas pu être envoyé : réessayez dans quelques minutes.', 503);
+        }
+        AuditLog::record(null, 'mobile.code', 'acces_mobile', $acces->id, "Code d'activation envoyé par SMS au {$numero} ({$acces->commercial?->nom})", [], $acces->tete_de_pont_id);
+        return response()->json(['ok' => true, 'message' => 'Code envoyé par SMS au ' . trim(chunk_split($numero, 2, ' ')) . '.', 'minutes' => AccesMobile::CODE_MINUTES]);
+    }
+
+    /** Étape 2 : code reçu par SMS + code PIN choisi par le commercial → jeton du téléphone et session. */
+    public function confirmerActivation(Request $request): JsonResponse
+    {
+        $numero = self::numero8((string) $request->input('telephone', ''));
+        $code = (string) $request->input('code', '');
+        $pin = (string) $request->input('pin', '');
+        $acces = preg_match('/^[5-9]\d{7}$/', $numero) ? AccesMobile::parTelephone($numero) : null;
+        if (!$acces || !$this->actif($acces)) {
+            return $this->erreur('Ce numéro n’a pas accès à l’application : demandez-le à votre tête de pont.', 404);
+        }
+        if ($acces->estBloque()) {
+            return $this->erreur(self::BLOQUE, 423);
+        }
+        if (!preg_match('/^\d{6}$/', $code)) {
+            return $this->erreur('Le code reçu par SMS a 6 chiffres.', 422);
+        }
+        if (!preg_match('/^\d{4}$/', $pin)) {
+            return $this->erreur('Le code PIN a 4 chiffres.', 422);
+        }
+        if (!AccesMobile::pinValide($pin)) {
+            return response()->json(['ok' => false, 'code' => 'pin_simple', 'error' => 'Code PIN trop simple (1234, 0000…) : choisissez-en un autre.'], 422);
+        }
+        $verdict = $acces->verifierCode($code);
+        if ($verdict === 'expire') {
+            return response()->json(['ok' => false, 'code' => 'code_expire', 'error' => 'Code expiré ou trop d’essais : demandez un nouveau code.'], 422);
+        }
+        if ($verdict === 'faux') {
+            $r = $acces->essaisCodeRestants();
+            return response()->json(['ok' => false, 'code' => 'code_faux', 'error' => "Code SMS incorrect : {$r} essai" . ($r > 1 ? 's' : '') . ' restant' . ($r > 1 ? 's' : '') . '.', 'essais_restants' => $r], 422);
+        }
+        $appareil = mb_substr(self::nettoyer((string) $request->input('appareil', '')), 0, 100);
+        [$jeton, $session] = $acces->activer($pin, $appareil);
+        AuditLog::record(null, 'mobile.activer', 'acces_mobile', $acces->id, "Application mobile activée par {$acces->commercial?->nom} ({$numero})" . ($appareil !== '' ? " sur {$appareil}" : ''), [], $acces->tete_de_pont_id);
+        return response()->json(['ok' => true, 'jeton' => $jeton, 'session' => $session, 'expire_le' => $acces->session_expire_le->toIso8601String()] + $this->profil($acces));
+    }
+
     public function connexion(Request $request): JsonResponse
     {
         $acces = AccesMobile::parJeton((string) $request->bearerToken());
         if (!$acces || !$this->actif($acces)) {
-            return $this->erreur('Téléphone non reconnu : importez un nouveau fichier de configuration (demandez-le à votre tête de pont).', 401);
+            return response()->json(['ok' => false, 'code' => 'activation', 'error' => 'Téléphone non reconnu : activez l’application avec votre numéro.'], 401);
         }
         if ($acces->estBloque()) {
-            return $this->erreur('Application bloquée après 3 codes faux : appelez votre tête de pont pour réinitialiser votre code PIN.', 423);
-        }
-        if (!$acces->pin_hash) {
-            return $this->erreur('Aucun code PIN défini : demandez-le à votre tête de pont.', 423);
+            return $this->erreur(self::BLOQUE, 423);
         }
         $pin = (string) $request->input('pin', '');
         if (!preg_match('/^\d{4}$/', $pin)) {
@@ -54,7 +124,7 @@ class CommercialMobileController extends Controller
             $acces->refresh();
             if ($acces->estBloque()) {
                 AuditLog::record(null, 'mobile.bloque', 'acces_mobile', $acces->id, "Application mobile de {$acces->commercial?->nom} bloquée après 3 codes PIN faux", [], $acces->tete_de_pont_id);
-                return $this->erreur('Application bloquée après 3 codes faux : appelez votre tête de pont pour réinitialiser votre code PIN.', 423);
+                return $this->erreur(self::BLOQUE, 423);
             }
             $r = $acces->essaisRestants();
             return response()->json(['ok' => false, 'error' => "Code incorrect : {$r} essai" . ($r > 1 ? 's' : '') . ' restant' . ($r > 1 ? 's' : '') . '.', 'essais_restants' => $r], 422);
