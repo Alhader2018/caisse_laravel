@@ -1,0 +1,248 @@
+<?php
+
+namespace App\Http\Controllers\Api;
+
+use App\Http\Controllers\Controller;
+use App\Models\AccesMobile;
+use App\Models\AuditLog;
+use App\Models\Demande;
+use App\Models\Pdv;
+use App\Services\CaisseService;
+use App\Services\DemandeSmsService;
+use App\Support\Caisse;
+use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Validator;
+
+/**
+ * API de l'application mobile SYDRACI des commerciaux.
+ *
+ *  POST /api/commercial/connexion   Bearer <jeton du téléphone>, {pin}  → {session, commercial, tete_de_pont, portefeuille}
+ *  GET  /api/commercial/moi         Bearer <session>                     → même profil (portefeuille à jour)
+ *  POST /api/commercial/demandes    Bearer <session>, {type, pdv_numero, montant, nom_contact?, client_id, cree_le?, petit_montant_confirme?}
+ *  GET  /api/commercial/demandes    Bearer <session>, ?date=AAAA-MM-JJ   → demandes du commercial ce jour-là (statuts à jour)
+ *  POST /api/commercial/deconnexion Bearer <session>
+ *
+ * Toutes les réponses sont en JSON {ok: bool, ...} ; les messages d'erreur sont en français, affichables tels quels.
+ */
+class CommercialMobileController extends Controller
+{
+    public function connexion(Request $request): JsonResponse
+    {
+        $acces = AccesMobile::parJeton((string) $request->bearerToken());
+        if (!$acces || !$this->actif($acces)) {
+            return $this->erreur('Téléphone non reconnu : importez un nouveau fichier de configuration (demandez-le à votre tête de pont).', 401);
+        }
+        if ($acces->estBloque()) {
+            return $this->erreur('Application bloquée après 3 codes faux : appelez votre tête de pont pour réinitialiser votre code PIN.', 423);
+        }
+        if (!$acces->pin_hash) {
+            return $this->erreur('Aucun code PIN défini : demandez-le à votre tête de pont.', 423);
+        }
+        $pin = (string) $request->input('pin', '');
+        if (!preg_match('/^\d{4}$/', $pin)) {
+            return $this->erreur('Le code PIN a 4 chiffres.', 422);
+        }
+        if ($request->filled('appareil')) {
+            $acces->forceFill(['appareil' => mb_substr(self::nettoyer((string) $request->input('appareil')), 0, 100)]);
+        }
+        $session = $acces->ouvrirSession($pin);
+        if ($session === null) {
+            $acces->refresh();
+            if ($acces->estBloque()) {
+                AuditLog::record(null, 'mobile.bloque', 'acces_mobile', $acces->id, "Application mobile de {$acces->commercial?->nom} bloquée après 3 codes PIN faux", [], $acces->tete_de_pont_id);
+                return $this->erreur('Application bloquée après 3 codes faux : appelez votre tête de pont pour réinitialiser votre code PIN.', 423);
+            }
+            $r = $acces->essaisRestants();
+            return response()->json(['ok' => false, 'error' => "Code incorrect : {$r} essai" . ($r > 1 ? 's' : '') . ' restant' . ($r > 1 ? 's' : '') . '.', 'essais_restants' => $r], 422);
+        }
+        return response()->json(['ok' => true, 'session' => $session, 'expire_le' => $acces->session_expire_le->toIso8601String()] + $this->profil($acces));
+    }
+
+    public function moi(Request $request): JsonResponse
+    {
+        $acces = $this->session($request);
+        return $acces ? response()->json(['ok' => true] + $this->profil($acces)) : $this->sessionExpiree();
+    }
+
+    public function deconnexion(Request $request): JsonResponse
+    {
+        if ($acces = $this->session($request)) {
+            $acces->forceFill(['session_hash' => null, 'session_expire_le' => null])->save();
+        }
+        return response()->json(['ok' => true]);
+    }
+
+    public function index(Request $request): JsonResponse
+    {
+        $acces = $this->session($request);
+        if (!$acces) {
+            return $this->sessionExpiree();
+        }
+        $date = (string) $request->query('date', CaisseService::today());
+        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) {
+            return $this->erreur('Date invalide.', 422);
+        }
+        $liste = Demande::where('commercial_id', $acces->commercial_id)->where('journee', $date)
+            ->orderByDesc('heure')->orderByDesc('id')->get();
+        return response()->json(['ok' => true, 'date' => $date, 'demandes' => $liste->map->pourApi()->values()]);
+    }
+
+    public function store(Request $request, DemandeSmsService $sms): JsonResponse
+    {
+        $acces = $this->session($request);
+        if (!$acces) {
+            return $this->sessionExpiree();
+        }
+        $request->merge([
+            'pdv_numero' => self::numero8((string) $request->input('pdv_numero', '')),
+            'nom_contact' => mb_substr(trim((string) self::nettoyer((string) $request->input('nom_contact', ''))), 0, 120),
+        ]);
+        $v = Validator::make($request->all(), [
+            'type' => ['required', 'in:achat,retrait'],
+            'pdv_numero' => ['required', 'regex:/^[5-9]\d{7}$/'],
+            'montant' => ['required', 'integer', 'min:100', 'max:100000000'],
+            'nom_contact' => ['nullable', 'string', 'max:120'],
+            'client_id' => ['required', 'string', 'max:64', 'regex:/^[A-Za-z0-9-]+$/'],
+            'cree_le' => ['nullable', 'date'],
+            'petit_montant_confirme' => ['nullable', 'boolean'],
+        ], [
+            'type.*' => 'Choisissez « Achat UV » ou « Retrait ».',
+            'pdv_numero.*' => 'Numéro du PDV invalide : 8 chiffres commençant par 5, 6, 7, 8 ou 9.',
+            'montant.required' => 'Indiquez le montant.',
+            'montant.integer' => 'Le montant doit être un nombre entier de francs.',
+            'montant.min' => 'Montant trop petit.',
+            'montant.max' => 'Montant trop grand (100 millions au plus).',
+            'client_id.*' => 'Identifiant de demande manquant : mettez l’application à jour.',
+        ]);
+        if ($v->fails()) {
+            return response()->json(['ok' => false, 'error' => $v->errors()->first(), 'errors' => $v->errors()], 422);
+        }
+        $d = $v->validated();
+
+        // Garde-fou « montant en milliers » de la caisse : 1 300 au lieu de 1 300 000
+        if ($d['montant'] <= Caisse::PETIT_MONTANT_MAX && empty($d['petit_montant_confirme'])) {
+            return response()->json([
+                'ok' => false, 'code' => 'petit_montant',
+                'error' => 'Montant très petit (' . number_format($d['montant'], 0, ',', ' ') . ' F) : confirmez qu’il ne s’agit pas de milliers.',
+            ], 422);
+        }
+
+        // Un renvoi (réseau coupé avant la réponse) ne crée pas de deuxième demande
+        $existante = Demande::where('commercial_id', $acces->commercial_id)->where('client_id', $d['client_id'])->first();
+        if ($existante) {
+            return response()->json(['ok' => true, 'doublon' => true, 'demande' => $existante->pourApi()], 200);
+        }
+
+        // Heure de saisie sur le téléphone (demande gardée hors connexion), bornée : ni future, ni de plus de 3 jours
+        $quand = now();
+        if (!empty($d['cree_le'])) {
+            $t = Carbon::parse($d['cree_le'])->setTimezone(config('app.timezone'));
+            if ($t->lte(now()->addMinutes(5)) && $t->gte(now()->subDays(3))) {
+                $quand = $t->min(now());
+            }
+        }
+        $journee = $quand->format('Y-m-d');
+
+        try {
+            $demande = DB::transaction(function () use ($acces, $d, $quand, $journee) {
+                return Demande::create([
+                    'tete_de_pont_id' => $acces->tete_de_pont_id,
+                    'commercial_id' => $acces->commercial_id,
+                    'acces_mobile_id' => $acces->id,
+                    'journee' => $journee,
+                    'heure' => $quand->format('H:i'),
+                    'type' => $d['type'],
+                    'pdv_numero' => $d['pdv_numero'],
+                    'nom_contact' => $d['nom_contact'] ?? '',
+                    'montant' => (int) $d['montant'],
+                    'reference' => Demande::prochaineReference($acces->tete_de_pont_id, $journee, $d['type']),
+                    'client_id' => $d['client_id'],
+                ]);
+            });
+        } catch (UniqueConstraintViolationException) {
+            $existante = Demande::where('commercial_id', $acces->commercial_id)->where('client_id', $d['client_id'])->first();
+            if ($existante) {
+                return response()->json(['ok' => true, 'doublon' => true, 'demande' => $existante->pourApi()], 200);
+            }
+            return $this->erreur('Envoi simultané : réessayez.', 409);
+        }
+
+        $c = $acces->commercial;
+        AuditLog::record(null, 'demande.creer', 'demande', $demande->id,
+            "Demande {$demande->reference} de {$c?->nom} (application mobile) : " . Demande::TYPES[$demande->type] . ' de ' . number_format($demande->montant, 0, ',', ' ') . " F pour le PDV {$demande->pdv_numero}",
+            ['acces_mobile_id' => $acces->id], $acces->tete_de_pont_id);
+
+        // SMS à la tête de pont après la réponse : le commercial n'attend pas l'API Orange
+        $id = $demande->id;
+        dispatch(function () use ($id) {
+            if ($dem = Demande::with('teteDePont', 'commercial')->find($id)) {
+                app(DemandeSmsService::class)->envoyer($dem);
+            }
+        })->afterResponse();
+
+        return response()->json(['ok' => true, 'doublon' => false, 'demande' => $demande->pourApi()], 201);
+    }
+
+    // ------------------------------------------------------------------
+
+    private function profil(AccesMobile $acces): array
+    {
+        $acces->loadMissing('commercial', 'teteDePont');
+        $portefeuille = Pdv::where('commercial_id', $acces->commercial_id)->where('actif', true)
+            ->orderBy('numero')->get(['numero', 'responsable'])
+            ->map(fn ($p) => ['numero' => $p->numero, 'nom' => (string) $p->responsable])->values();
+        return [
+            'commercial' => ['nom' => $acces->commercial?->nom, 'numero' => $acces->commercial?->numero, 'telephone' => $acces->commercial?->telephone],
+            'tete_de_pont' => ['nom' => $acces->teteDePont?->nom, 'numero' => $acces->teteDePont?->numero],
+            'portefeuille' => $portefeuille,
+            'petit_montant_max' => Caisse::PETIT_MONTANT_MAX,
+        ];
+    }
+
+    private function session(Request $request): ?AccesMobile
+    {
+        $acces = AccesMobile::parSession((string) $request->bearerToken());
+        if (!$acces || !$this->actif($acces) || $acces->estBloque()) {
+            return null;
+        }
+        $acces->toucher();
+        return $acces;
+    }
+
+    private function actif(AccesMobile $acces): bool
+    {
+        $acces->loadMissing('commercial', 'teteDePont');
+        return $acces->actif && $acces->commercial?->actif && $acces->teteDePont?->actif;
+    }
+
+    private function sessionExpiree(): JsonResponse
+    {
+        return response()->json(['ok' => false, 'code' => 'session', 'error' => 'Session expirée : entrez à nouveau votre code PIN.'], 401);
+    }
+
+    private function erreur(string $message, int $status): JsonResponse
+    {
+        return response()->json(['ok' => false, 'error' => $message], $status);
+    }
+
+    /** « +223 94 95 22 21 », « 0022394952221 » → « 94952221 ». */
+    public static function numero8(string $brut): string
+    {
+        $d = (string) preg_replace('/\D/', '', $brut);
+        if (str_starts_with($d, '00223')) {
+            $d = substr($d, 5);
+        } elseif (strlen($d) === 11 && str_starts_with($d, '223')) {
+            $d = substr($d, 3);
+        }
+        return $d;
+    }
+
+    private static function nettoyer(string $v): string
+    {
+        return (string) preg_replace('/[\x00-\x1F\x7F]/u', '', mb_scrub($v, 'UTF-8'));
+    }
+}

@@ -280,7 +280,7 @@ final class Caisse
 
     /** Libellés des onglets du menu principal. */
     public const ONGLETS = [
-        'saisie' => 'Saisie', 'sms' => 'SMS reçus', 'journal' => 'Journal', 'validation' => 'Validation', 'sessions' => 'Sessions',
+        'saisie' => 'Saisie', 'sms' => 'SMS reçus', 'demandes' => 'Demandes', 'journal' => 'Journal', 'validation' => 'Validation', 'sessions' => 'Sessions',
         'pdv' => 'Comptes PDV', 'rapprochement' => 'Rapprochement', 'reclamations' => 'Réclamations',
         'bilan' => 'Bilan', 'tableau' => 'Tableau de bord',
     ];
@@ -289,10 +289,10 @@ final class Caisse
     public static function tabsForRole(?string $role): array
     {
         return match ($role) {
-            'agent_saisie' => ['saisie', 'sms', 'journal'],
-            'consulter'    => ['bilan', 'tableau', 'journal', 'pdv', 'sessions', 'reclamations'],
-            'tete_de_pont' => ['validation', 'sessions', 'saisie', 'sms', 'journal', 'pdv', 'rapprochement', 'reclamations', 'bilan'],
-            default        => ['saisie', 'sms', 'journal', 'validation', 'sessions', 'pdv', 'rapprochement', 'reclamations', 'bilan', 'tableau'],
+            'agent_saisie' => ['saisie', 'sms', 'demandes', 'journal'],
+            'consulter'    => ['bilan', 'tableau', 'journal', 'demandes', 'pdv', 'sessions', 'reclamations'],
+            'tete_de_pont' => ['validation', 'demandes', 'sessions', 'saisie', 'sms', 'journal', 'pdv', 'rapprochement', 'reclamations', 'bilan'],
+            default        => ['saisie', 'sms', 'demandes', 'journal', 'validation', 'sessions', 'pdv', 'rapprochement', 'reclamations', 'bilan', 'tableau'],
         };
     }
 

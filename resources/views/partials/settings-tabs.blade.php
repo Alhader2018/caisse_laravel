@@ -10,6 +10,7 @@
             $u->canManage() ? ['admin.agents', 'Écran de saisie'] : null,
             $u->canManage() ? ['admin.ticket', 'Ticket de caisse'] : null,
             $u->canManage() ? ['admin.relais', 'Relais SMS'] : null,
+            $u->canManage() ? ['admin.app-commerciaux', 'App commerciaux'] : null,
         ]),
         'Comptes' => array_filter([
             $u->isAdmin() ? ['admin.users', 'Utilisateurs'] : null,

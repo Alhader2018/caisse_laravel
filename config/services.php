@@ -35,6 +35,17 @@ return [
         'expediteurs' => env('SMS_RELAIS_EXPEDITEURS', ''),
     ],
 
+    // API Orange SMS (api.orange.com) : SMS des demandes des commerciaux envoyés à la tête de pont.
+    // Mêmes réglages que le projet « SMS Manager ». Sans client_id / secret / numéro, l'envoi est désactivé.
+    'orange_sms' => [
+        'client_id' => env('ORANGE_CLIENT_ID'),
+        'client_secret' => env('ORANGE_CLIENT_SECRET'),
+        'sender_number' => env('ORANGE_SENDER_NUMBER'),
+        'sender_name' => env('ORANGE_SENDER_NAME', ''),
+        'country_code' => env('SMS_DEFAULT_COUNTRY_CODE', '223'),
+        'verify' => env('ORANGE_CA_BUNDLE'),
+    ],
+
     'slack' => [
         'notifications' => [
             'bot_user_oauth_token' => env('SLACK_BOT_USER_OAUTH_TOKEN'),

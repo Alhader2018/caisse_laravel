@@ -17,7 +17,7 @@ Version **Laravel 12** (PHP 8.2+, PostgreSQL), **sans mode hors ligne** : chaque
 
 Saisie (10 types d'opérations), journal (filtres, export CSV), validation, sessions (ouverture, clôture, fiche imprimable),
 comptes PDV (dettes, retards, relevé), rapprochement opérateur (.xlsx/.csv lu dans le navigateur), réclamations,
-bilan crédit/débit, tableau de bord (écarts cumulés), administration (têtes de pont, utilisateurs, annuaire PDV avec import, audit).
+demandes des commerciaux (application mobile + SMS Orange), bilan crédit/débit, tableau de bord (écarts cumulés), administration (têtes de pont, utilisateurs, annuaire PDV avec import, audit).
 
 Profils : **Administrateur**, **Tête de pont**, **Agent de saisie**, **Consultation** (lecture seule).
 
@@ -106,6 +106,24 @@ migre, reconstruit les caches, remet le site en ligne puis lance le diagnostic.
 Une session d'un jour précédent encore ouverte **bloque la saisie** à partir de 04:00
 (`CAISSE_HEURE_BASCULE` dans `.env`). La tête de pont valide ou annule les opérations en attente,
 clôture la session, puis ouvre celle du jour.
+
+### Application des commerciaux et SMS Orange
+Les commerciaux envoient leurs demandes d'**achat UV** et de **retrait** depuis l'application Android
+**SYDRACI Commercial** ([commercial-android/README.md](commercial-android/README.md)). Chaque demande est
+enregistrée (page **Demandes** : filtre par date, commercial et type, tableau des numéros chargés ou retirés,
+validation ou rejet par la tête de pont, export) et un SMS part chez la tête de pont par l'**API SMS Orange**.
+
+Dans `.env` (identifiants du portail développeur Orange, application « SMS Mali ») :
+```bash
+ORANGE_CLIENT_ID=...
+ORANGE_CLIENT_SECRET=...
+ORANGE_SENDER_NUMBER=2230000      # numéro expéditeur fourni par Orange
+ORANGE_SENDER_NAME=SYDRACI        # nom d'expéditeur validé par Orange (facultatif)
+```
+Sans ces valeurs, les demandes sont enregistrées mais aucun SMS ne part (« SMS désactivé »).
+Le numéro de la tête de pont (fiche tête de pont) reçoit les SMS. Un SMS en échec est renvoyé toutes les
+5 minutes pendant 24 h (5 essais) par `php artisan demandes:renvoyer-sms`, lancé par la tâche Cron ci-dessus.
+Accès des téléphones : *Paramètres › App commerciaux* (PIN à 4 chiffres, fichier de configuration).
 
 ### Imprimante ticket (agent « Caisse UV Print »)
 Pour imprimer les tickets **sans fenêtre d'impression** (avec coupe du papier et tiroir-caisse),

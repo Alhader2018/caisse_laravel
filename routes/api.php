@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Api\CommercialMobileController;
 use App\Http\Controllers\Api\SmsRelaisController;
 use Illuminate\Support\Facades\Route;
 
@@ -9,4 +10,16 @@ use Illuminate\Support\Facades\Route;
 Route::middleware('throttle:sms-relais')->group(function () {
     Route::post('/sms-relais', [SmsRelaisController::class, 'store'])->name('api.sms-relais');
     Route::post('/sms-relais/ping', [SmsRelaisController::class, 'ping'])->name('api.sms-relais.ping');
+});
+
+// Application mobile SYDRACI des commerciaux : demandes d'achat UV et de retrait.
+// Connexion : jeton du téléphone (fichier de configuration) + code PIN à 4 chiffres ; ensuite jeton de session (12 h).
+Route::prefix('commercial')->name('api.commercial.')->group(function () {
+    Route::post('/connexion', [CommercialMobileController::class, 'connexion'])->middleware('throttle:commercial-connexion')->name('connexion');
+    Route::middleware('throttle:commercial-mobile')->group(function () {
+        Route::get('/moi', [CommercialMobileController::class, 'moi'])->name('moi');
+        Route::post('/deconnexion', [CommercialMobileController::class, 'deconnexion'])->name('deconnexion');
+        Route::get('/demandes', [CommercialMobileController::class, 'index'])->name('demandes.index');
+        Route::post('/demandes', [CommercialMobileController::class, 'store'])->name('demandes.store');
+    });
 });

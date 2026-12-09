@@ -2,6 +2,7 @@
 
 namespace App\Providers;
 
+use App\Models\Demande;
 use App\Models\Operation;
 use App\Services\CaisseService;
 use App\Support\Caisse;
@@ -32,6 +33,17 @@ class AppServiceProvider extends ServiceProvider
             return Limit::perMinute(300)->by($jeton !== '' ? 'jeton:' . hash('sha256', $jeton) : 'ip:' . $request->ip());
         });
 
+        // Application mobile des commerciaux : 10 essais de code PIN par minute et par téléphone
+        // (le blocage après 3 codes faux est géré par la caisse), 120 requêtes par minute ensuite.
+        RateLimiter::for('commercial-connexion', function (Request $request) {
+            $jeton = (string) $request->bearerToken();
+            return Limit::perMinute(10)->by($jeton !== '' ? 'cm:' . hash('sha256', $jeton) : 'cm-ip:' . $request->ip());
+        });
+        RateLimiter::for('commercial-mobile', function (Request $request) {
+            $jeton = (string) $request->bearerToken();
+            return Limit::perMinute(120)->by($jeton !== '' ? 'cms:' . hash('sha256', $jeton) : 'cms-ip:' . $request->ip());
+        });
+
         // Données communes à toutes les pages connectées : contexte, onglets, état de la session.
         View::composer('layouts.app', function ($view) {
             $user = auth()->user();
@@ -44,6 +56,9 @@ class AppServiceProvider extends ServiceProvider
             $pending = $open && $user->canManage()
                 ? Operation::where('session_caisse_id', $open->id)->where('statut', 'en_attente')->count()
                 : 0;
+            $demandesEnAttente = $tdp && $user->canManage()
+                ? Demande::where('tete_de_pont_id', $tdp->id)->where('statut', 'en_attente')->count()
+                : 0;
 
             // Onglets choisis dans Paramètres › Mon menu ; l'onglet de la page affichée reste visible
             // (page ouverte par un lien) pour que l'utilisateur sache où il se trouve.
@@ -54,7 +69,7 @@ class AppServiceProvider extends ServiceProvider
                 if (!in_array($key, $visibles, true) && !$courant) {
                     continue;
                 }
-                $tabs[] = ['route' => $key, 'label' => Caisse::ONGLETS[$key], 'count' => $key === 'validation' ? $pending : 0];
+                $tabs[] = ['route' => $key, 'label' => Caisse::ONGLETS[$key], 'count' => match ($key) { 'validation' => $pending, 'demandes' => $demandesEnAttente, default => 0 }];
             }
 
             $view->with([

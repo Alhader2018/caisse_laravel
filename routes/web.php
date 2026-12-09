@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\AccountController;
 use App\Http\Controllers\Admin\AgentsSaisieController;
+use App\Http\Controllers\Admin\AppCommerciauxController;
 use App\Http\Controllers\Admin\AuditController;
 use App\Http\Controllers\Admin\FormationController;
 use App\Http\Controllers\Admin\PdvController;
@@ -15,6 +16,7 @@ use App\Http\Controllers\AuthController;
 use App\Http\Controllers\BilanController;
 use App\Http\Controllers\ContextController;
 use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\DemandeController;
 use App\Http\Controllers\JournalController;
 use App\Http\Controllers\OperationController;
 use App\Http\Controllers\PdvAccountController;
@@ -69,6 +71,14 @@ Route::middleware(['auth', 'role'])->group(function () {
     });
 
     Route::get('/journal', [JournalController::class, 'index'])->name('journal');
+
+    // Demandes d'achat UV et de retrait envoyées par les commerciaux depuis l'application mobile
+    Route::get('/demandes', [DemandeController::class, 'index'])->name('demandes');
+    Route::get('/demandes/export', [DemandeController::class, 'export'])->middleware('throttle:20,1')->name('demandes.export');
+    Route::middleware('role:admin,tete_de_pont')->group(function () {
+        Route::post('/demandes/{demande}/valider', [DemandeController::class, 'valider'])->name('demandes.valider');
+        Route::post('/demandes/{demande}/rejeter', [DemandeController::class, 'rejeter'])->name('demandes.rejeter');
+    });
 
     // Tête de pont et admin : validation, sessions, rapprochement
     Route::middleware('role:admin,tete_de_pont')->group(function () {
@@ -166,5 +176,12 @@ Route::middleware(['auth', 'role'])->group(function () {
         Route::post('/relais-sms/{telephone}/fichier', [RelaisController::class, 'fichier'])->middleware('throttle:20,1')->name('relais.fichier');
         Route::delete('/relais-sms/{telephone}', [RelaisController::class, 'destroy'])->name('relais.destroy');
         Route::post('/relais-sms/{telephone}/autoriser', [RelaisController::class, 'autoriser'])->name('relais.autoriser');
+
+        // Application mobile des commerciaux : accès (code PIN + fichier de configuration du téléphone)
+        Route::get('/app-commerciaux', [AppCommerciauxController::class, 'index'])->name('app-commerciaux');
+        Route::post('/app-commerciaux', [AppCommerciauxController::class, 'store'])->middleware('throttle:20,1')->name('app-commerciaux.store');
+        Route::post('/app-commerciaux/{acces}/pin', [AppCommerciauxController::class, 'pin'])->middleware('throttle:20,1')->name('app-commerciaux.pin');
+        Route::post('/app-commerciaux/{acces}/fichier', [AppCommerciauxController::class, 'fichier'])->middleware('throttle:20,1')->name('app-commerciaux.fichier');
+        Route::delete('/app-commerciaux/{acces}', [AppCommerciauxController::class, 'destroy'])->name('app-commerciaux.destroy');
     });
 });

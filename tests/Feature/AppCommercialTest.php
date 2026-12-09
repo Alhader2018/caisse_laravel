@@ -1,0 +1,278 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\AccesMobile;
+use App\Models\Commercial;
+use App\Models\Demande;
+use App\Models\Pdv;
+use App\Models\TeteDePont;
+use App\Models\User;
+use App\Services\DemandeSmsService;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Http;
+use Tests\TestCase;
+
+/**
+ * Application mobile des commerciaux : accès (fichier + PIN), API des demandes, SMS Orange à la tête de pont,
+ * page « Demandes » (filtres, totaux par commercial, validation).
+ */
+class AppCommercialTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private TeteDePont $t1;
+    private TeteDePont $t2;
+    private User $tdp;
+    private User $tdp2;
+    private User $agent;
+    private Commercial $badji;
+    private Commercial $djibo;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Carbon::setTestNow('2026-12-09 10:15:00');
+        config(['services.orange_sms' => ['client_id' => '', 'client_secret' => '', 'sender_number' => '', 'sender_name' => '', 'country_code' => '223', 'verify' => null]]);
+        $this->t1 = TeteDePont::create(['code' => 'T1', 'nom' => 'Principale', 'numero' => '77989926', 'sheet_name' => 'T1']);
+        $this->t2 = TeteDePont::create(['code' => 'T2', 'nom' => 'Marché', 'numero' => '70000002', 'sheet_name' => 'T2']);
+        $this->tdp = User::factory()->create(['username' => 'tdp', 'role' => 'tete_de_pont', 'tete_de_pont_id' => $this->t1->id]);
+        $this->tdp2 = User::factory()->create(['username' => 'tdp2', 'role' => 'tete_de_pont', 'tete_de_pont_id' => $this->t2->id]);
+        $this->agent = User::factory()->create(['username' => 'agent', 'role' => 'agent_saisie', 'tete_de_pont_id' => $this->t1->id]);
+        $this->badji = Commercial::create(['nom' => 'Badji', 'numero' => '91968466', 'telephone' => '91968466']);
+        $this->djibo = Commercial::create(['nom' => 'Djibo', 'numero' => '91969920']);
+        Pdv::create(['numero' => '94952221', 'responsable' => 'Boutique Awa', 'commercial_id' => $this->badji->id]);
+        Pdv::create(['numero' => '90966439', 'responsable' => 'Kiosque Moussa', 'commercial_id' => $this->djibo->id]);
+    }
+
+    protected function tearDown(): void
+    {
+        Carbon::setTestNow();
+        parent::tearDown();
+    }
+
+    /** Accès créé par la page Paramètres › App commerciaux ; rend [accès, jeton du fichier, PIN]. */
+    private function donnerAcces(Commercial $c, string $pin = '2580', ?User $par = null): array
+    {
+        $rep = $this->actingAs($par ?? $this->tdp)->post(route('admin.app-commerciaux.store'), ['commercial_id' => $c->id, 'pin' => $pin])->assertOk();
+        $this->assertSame(1, preg_match('#href="data:application/json;base64,([A-Za-z0-9+/=]+)"#', $rep->getContent(), $m));
+        $config = json_decode(base64_decode($m[1]), true);
+        $this->assertSame('sydraci-commercial-config', $config['type']);
+        $this->assertStringEndsWith('/api/commercial', $config['url']);
+        $rep->assertSee($pin);
+        return [AccesMobile::where('commercial_id', $c->id)->firstOrFail(), $config['jeton'], $pin];
+    }
+
+    private function connexion(string $jeton, string $pin)
+    {
+        return $this->postJson('/api/commercial/connexion', ['pin' => $pin, 'appareil' => 'Tecno Spark'], ['Authorization' => 'Bearer ' . $jeton]);
+    }
+
+    private function ouvrirSession(Commercial $c): string
+    {
+        [, $jeton, $pin] = $this->donnerAcces($c);
+        return $this->connexion($jeton, $pin)->assertOk()->json('session');
+    }
+
+    private function demande(string $session, array $extra = [])
+    {
+        return $this->postJson('/api/commercial/demandes', array_merge([
+            'type' => 'retrait', 'pdv_numero' => '+223 94 95 22 21', 'montant' => 1500000,
+            'nom_contact' => 'Boutique Awa', 'client_id' => 'c-' . bin2hex(random_bytes(6)),
+        ], $extra), ['Authorization' => 'Bearer ' . $session]);
+    }
+
+    public function test_connexion_par_pin_rend_le_profil_et_le_portefeuille(): void
+    {
+        [$acces, $jeton, $pin] = $this->donnerAcces($this->badji);
+        $this->assertNotSame($pin, $acces->pin_hash);
+        $this->assertNotSame($jeton, $acces->jeton_hash);
+
+        $r = $this->connexion($jeton, $pin)->assertOk()->assertJson(['ok' => true, 'commercial' => ['nom' => 'Badji'], 'tete_de_pont' => ['numero' => '77989926']]);
+        $this->assertSame([['numero' => '94952221', 'nom' => 'Boutique Awa']], $r->json('portefeuille'));
+        $this->assertSame('Tecno Spark', $acces->fresh()->appareil);
+
+        $this->getJson('/api/commercial/moi', ['Authorization' => 'Bearer ' . $r->json('session')])->assertOk()->assertJsonPath('commercial.nom', 'Badji');
+        // Le jeton du téléphone n'ouvre pas l'API sans PIN
+        $this->getJson('/api/commercial/moi', ['Authorization' => 'Bearer ' . $jeton])->assertStatus(401)->assertJsonPath('code', 'session');
+        $this->connexion('jeton-inconnu', $pin)->assertStatus(401);
+    }
+
+    public function test_trois_codes_faux_bloquent_jusqu_au_nouveau_pin(): void
+    {
+        [$acces, $jeton, $pin] = $this->donnerAcces($this->badji);
+        $this->connexion($jeton, '1111')->assertStatus(422)->assertJsonPath('essais_restants', 2)->assertJsonPath('error', 'Code incorrect : 2 essais restants.');
+        $this->connexion($jeton, '1112')->assertStatus(422)->assertJsonPath('essais_restants', 1);
+        $this->connexion($jeton, '1113')->assertStatus(423);
+        $this->connexion($jeton, $pin)->assertStatus(423); // bon code, mais bloqué
+
+        $rep = $this->actingAs($this->tdp)->post(route('admin.app-commerciaux.pin', $acces), ['pin' => '7391'])->assertOk()->assertSee('7391');
+        $this->connexion($jeton, $pin)->assertStatus(422); // l'ancien code ne marche plus
+        $this->connexion($jeton, '7391')->assertOk();
+    }
+
+    public function test_pin_trop_simple_refuse_et_pin_au_hasard(): void
+    {
+        $this->actingAs($this->tdp)->post(route('admin.app-commerciaux.store'), ['commercial_id' => $this->badji->id, 'pin' => '1234'])->assertSessionHas('error');
+        $this->assertSame(0, AccesMobile::count());
+        $rep = $this->actingAs($this->tdp)->post(route('admin.app-commerciaux.store'), ['commercial_id' => $this->badji->id])->assertOk();
+        $this->assertSame(1, preg_match('#class="am-pin">(\d{4})<#', $rep->getContent(), $m));
+        $this->assertTrue(AccesMobile::pinValide($m[1]));
+    }
+
+    public function test_demande_enregistree_avec_reference_et_renvoi_sans_doublon(): void
+    {
+        $s = $this->ouvrirSession($this->badji);
+        $r = $this->demande($s, ['client_id' => 'abc-1'])->assertCreated()->assertJson(['ok' => true, 'doublon' => false]);
+        $this->assertSame('R0912-0001', $r->json('demande.reference'));
+        $this->assertSame('94952221', $r->json('demande.pdv_numero')); // +223 retiré
+        $this->assertSame('en_attente', $r->json('demande.statut'));
+
+        $this->demande($s, ['client_id' => 'abc-1'])->assertOk()->assertJson(['doublon' => true]);
+        $this->assertSame(1, Demande::count());
+
+        $this->demande($s, ['type' => 'achat', 'pdv_numero' => '0022390966439', 'montant' => 2000000])->assertCreated()->assertJsonPath('demande.reference', 'A0912-0002');
+        $d = Demande::firstWhere('reference', 'R0912-0001');
+        $this->assertSame($this->t1->id, $d->tete_de_pont_id);
+        $this->assertSame('10:15', $d->heure);
+
+        $liste = $this->getJson('/api/commercial/demandes?date=2026-12-09', ['Authorization' => 'Bearer ' . $s])->assertOk();
+        $this->assertCount(2, $liste->json('demandes'));
+    }
+
+    public function test_demande_refusee_si_numero_ou_montant_invalide_et_petit_montant_a_confirmer(): void
+    {
+        $s = $this->ouvrirSession($this->badji);
+        $this->demande($s, ['pdv_numero' => '1234567'])->assertStatus(422)->assertJsonPath('error', 'Numéro du PDV invalide : 8 chiffres commençant par 5, 6, 7, 8 ou 9.');
+        $this->demande($s, ['type' => 'depot'])->assertStatus(422);
+        $this->demande($s, ['montant' => 1500])->assertStatus(422)->assertJsonPath('code', 'petit_montant');
+        $this->demande($s, ['montant' => 1500, 'petit_montant_confirme' => true])->assertCreated();
+        $this->assertSame(1, Demande::count());
+    }
+
+    public function test_demande_saisie_hors_connexion_garde_son_heure(): void
+    {
+        $s = $this->ouvrirSession($this->badji);
+        $this->demande($s, ['cree_le' => '2026-12-08T17:40:00+00:00'])->assertCreated()->assertJsonPath('demande.journee', '2026-12-08')->assertJsonPath('demande.heure', '17:40');
+        // Date future ou trop ancienne : heure d'arrivée
+        $this->demande($s, ['cree_le' => '2026-11-20T08:00:00+00:00'])->assertCreated()->assertJsonPath('demande.journee', '2026-12-09');
+    }
+
+    public function test_sms_orange_envoye_a_la_tete_de_pont(): void
+    {
+        config(['services.orange_sms.client_id' => 'id', 'services.orange_sms.client_secret' => 'secret', 'services.orange_sms.sender_number' => '+22370000000']);
+        Http::fake([
+            'api.orange.com/oauth/v3/token' => Http::response(['access_token' => 'tok', 'expires_in' => 3600]),
+            'api.orange.com/smsmessaging/*' => Http::response(['outboundSMSMessageRequest' => ['resourceURL' => 'x']], 201),
+        ]);
+        $s = $this->ouvrirSession($this->badji);
+        $this->demande($s)->assertCreated();
+
+        $d = Demande::firstOrFail();
+        $this->assertSame('envoye', $d->sms_statut);
+        Http::assertSent(function ($req) {
+            if (!str_contains($req->url(), 'smsmessaging')) {
+                return false;
+            }
+            $m = $req['outboundSMSMessageRequest'];
+            return $m['address'] === 'tel:+22377989926'
+                && str_contains($m['outboundSMSTextMessage']['message'], "SYDRACI RETRAIT\nPDV 94952221 (Boutique Awa)\nMontant 1 500 000 F\nCI Badji 91968466");
+        });
+    }
+
+    public function test_sms_en_echec_renvoye_par_la_commande(): void
+    {
+        config(['services.orange_sms.client_id' => 'id', 'services.orange_sms.client_secret' => 'secret', 'services.orange_sms.sender_number' => '22370000000']);
+        Http::fakeSequence('api.orange.com/smsmessaging/*')->push([], 503)->push(['ok' => 1], 201);
+        Http::fake(['api.orange.com/oauth/v3/token' => Http::response(['access_token' => 'tok'])]);
+        $s = $this->ouvrirSession($this->badji);
+        $this->demande($s)->assertCreated();
+        $this->assertSame('echec', Demande::first()->sms_statut);
+
+        Carbon::setTestNow('2026-12-09 10:20:00');
+        $this->assertSame(1, app(DemandeSmsService::class)->renvoyerEnAttente());
+        $this->assertSame('envoye', Demande::first()->sms_statut);
+        $this->assertSame(2, Demande::first()->sms_essais);
+    }
+
+    public function test_sans_configuration_orange_le_sms_est_desactive(): void
+    {
+        $s = $this->ouvrirSession($this->badji);
+        $this->demande($s)->assertCreated();
+        $this->assertSame('desactive', Demande::first()->sms_statut);
+    }
+
+    public function test_page_demandes_filtre_par_date_commercial_et_type(): void
+    {
+        $sb = $this->ouvrirSession($this->badji);
+        $sd = $this->ouvrirSession($this->djibo);
+        $this->demande($sb, ['type' => 'retrait', 'montant' => 1500000]);
+        $this->demande($sb, ['type' => 'achat', 'montant' => 2000000, 'pdv_numero' => '90966439', 'nom_contact' => '']);
+        $this->demande($sd, ['type' => 'retrait', 'montant' => 5000000, 'pdv_numero' => '90966439', 'nom_contact' => 'Kiosque Moussa']);
+
+        $page = $this->actingAs($this->tdp)->get(route('demandes'))->assertOk();
+        $page->assertSee('Demandes des commerciaux')->assertSee('94 95 22 21')->assertSee('Boutique Awa')
+            ->assertSee('Badji')->assertSee('Djibo')->assertSee('Numéros chargés ou retirés')
+            ->assertSee('PDV d’un autre commercial'); // 90966439 est dans le portefeuille de Djibo
+        $this->assertSame(['nombre' => 3, 'achat' => 2000000, 'retrait' => 6500000, 'en_attente' => 3], $page->viewData('totaux'));
+
+        $p2 = $this->actingAs($this->tdp)->get(route('demandes', ['commercial' => $this->badji->id]))->assertOk();
+        $this->assertCount(2, $p2->viewData('liste'));
+        $this->assertCount(2, $p2->viewData('parCommercial')); // le tableau par commercial garde tout le monde
+
+        $p3 = $this->actingAs($this->tdp)->get(route('demandes', ['type' => 'achat']))->assertOk();
+        $this->assertCount(1, $p3->viewData('liste'));
+
+        $p4 = $this->actingAs($this->tdp)->get(route('demandes', ['date' => '2026-12-08']))->assertOk();
+        $this->assertCount(0, $p4->viewData('liste'));
+
+        // Autre tête de pont : ne voit rien
+        $this->assertCount(0, $this->actingAs($this->tdp2)->get(route('demandes'))->viewData('liste'));
+        // L'agent consulte sans pouvoir valider
+        $this->actingAs($this->agent)->get(route('demandes'))->assertOk()->assertDontSee('>Valider<', false);
+    }
+
+    public function test_tete_de_pont_valide_ou_rejette_et_le_commercial_voit_le_statut(): void
+    {
+        $s = $this->ouvrirSession($this->badji);
+        $this->demande($s, ['client_id' => 'v1']);
+        $this->demande($s, ['client_id' => 'v2', 'montant' => 300000]);
+        [$d1, $d2] = Demande::orderBy('id')->get()->all();
+
+        $this->actingAs($this->agent)->post(route('demandes.valider', $d1))->assertForbidden();
+        $this->actingAs($this->tdp2)->post(route('demandes.valider', $d1))->assertNotFound();
+        $this->actingAs($this->tdp)->post(route('demandes.valider', $d1))->assertSessionHas('success');
+        $this->actingAs($this->tdp)->post(route('demandes.rejeter', $d2), ['motif' => 'Doublon'])->assertSessionHas('success');
+        $this->actingAs($this->tdp)->post(route('demandes.valider', $d2))->assertSessionHas('error'); // déjà traitée
+
+        $l = collect($this->getJson('/api/commercial/demandes', ['Authorization' => 'Bearer ' . $s])->json('demandes'))->keyBy('client_id');
+        $this->assertSame('validee', $l['v1']['statut']);
+        $this->assertSame('rejetee', $l['v2']['statut']);
+        $this->assertSame('Doublon', $l['v2']['motif_rejet']);
+
+        // Les rejetées ne comptent pas dans les totaux
+        $page = $this->actingAs($this->tdp)->get(route('demandes'));
+        $this->assertSame(1500000, $page->viewData('totaux')['retrait']);
+    }
+
+    public function test_acces_retire_ou_nouveau_fichier_coupe_l_ancien_telephone(): void
+    {
+        [$acces, $jeton, $pin] = $this->donnerAcces($this->badji);
+        $session = $this->connexion($jeton, $pin)->json('session');
+        $this->actingAs($this->tdp)->post(route('admin.app-commerciaux.fichier', $acces))->assertOk();
+        $this->connexion($jeton, $pin)->assertStatus(401);
+        $this->demande($session)->assertStatus(401); // la session de l'ancien téléphone est fermée aussi
+
+        $this->actingAs($this->tdp2)->delete(route('admin.app-commerciaux.destroy', $acces))->assertNotFound();
+        $this->actingAs($this->tdp)->delete(route('admin.app-commerciaux.destroy', $acces))->assertRedirect(route('admin.app-commerciaux'));
+        $this->assertSame(0, AccesMobile::count());
+    }
+
+    public function test_un_commercial_rattache_a_une_seule_tete_de_pont(): void
+    {
+        $this->donnerAcces($this->badji);
+        $this->actingAs($this->tdp2)->post(route('admin.app-commerciaux.store'), ['commercial_id' => $this->badji->id, 'pin' => '2580'])->assertSessionHas('error');
+        $this->actingAs($this->agent)->get(route('admin.app-commerciaux'))->assertForbidden();
+    }
+}
