@@ -38,6 +38,10 @@ Route::get('/jeton', fn () => response()->json(['token' => csrf_token()])
 // Logo de la société (en-tête, page de connexion, tickets) : public, mis en cache par version
 Route::get('/logo', [SocieteController::class, 'logo'])->name('societe.logo');
 
+// Application SYDRACI des commerciaux : lien public à envoyer par WhatsApp (l'APK seul ne donne aucun accès :
+// il faut encore le fichier de configuration et le code PIN remis par la tête de pont)
+Route::get('/app-sydraci', [AppCommerciauxController::class, 'telecharger'])->middleware('throttle:30,1')->name('app-sydraci');
+
 Route::middleware('guest')->group(function () {
     Route::get('/connexion', [AuthController::class, 'show'])->name('login');
     Route::post('/connexion', [AuthController::class, 'login'])->middleware('throttle:10,1')->name('login.post');

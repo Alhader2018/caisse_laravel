@@ -8,6 +8,9 @@
     .am-form { display:flex; gap:10px; flex-wrap:wrap; align-items:flex-end; }
     .am-form label { display:flex; flex-direction:column; gap:4px; font-size:13px; font-weight:700; margin:0; }
     .am-etapes li { margin:4px 0; }
+    .am-apk { display:flex; flex-wrap:wrap; gap:8px 14px; align-items:center; margin:10px 0 4px; padding:10px 12px; border:1px dashed var(--border); border-radius:var(--radius-sm); }
+    .am-lien { display:flex; gap:6px; align-items:center; flex-wrap:wrap; font-size:13px; }
+    .am-lien input { width:260px; font-size:13px; padding:4px 8px; }
 </style>
 <section class="tab-panel">
     @if (!$tdp)
@@ -40,12 +43,24 @@
     <div class="session-action-card" style="margin-bottom:16px">
         <h3 style="margin:0 0 8px">Application mobile des commerciaux ({{ $tdp->nom }})</h3>
         <ol class="am-etapes">
-            <li>Installez l'application <strong>SYDRACI</strong> sur le téléphone du commercial
-                @if ($apkUrl): <a href="{{ $apkUrl }}">télécharger l'application (APK)</a>.@else<span> (fichier APK fourni par l’administrateur).</span>@endif</li>
+            <li>Installez l'application <strong>SYDRACI</strong> sur le téléphone du commercial (lien ci-dessous, à ouvrir depuis le téléphone ;
+                si Android demande l'autorisation « Installer des applications inconnues », l'accepter pour le navigateur ou WhatsApp).</li>
             <li>Ci-dessous, donnez l'accès au commercial : un <strong>code PIN</strong> et un <strong>fichier de configuration</strong> sont créés.</li>
             <li>Dans l'application, importez le fichier, puis le commercial entre son code PIN. Après 3 codes faux, l'application se bloque : revenez ici et cliquez sur « Nouveau PIN ».</li>
-            <li>Ses demandes d'achat UV et de retrait arrivent dans l'onglet <a href="{{ route('demandes') }}">Demandes</a>, et un SMS est envoyé au {{ fpdv($tdp->numero) }} (API Orange SMS{{ config('services.orange_sms.client_id') ? '' : ' : non configurée dans .env, aucun SMS ne part' }}).</li>
+            <li>Ses demandes d'achat UV et de retrait arrivent dans l'onglet <a href="{{ route('demandes') }}">Demandes</a>, et un SMS est envoyé au {{ fpdv($tdp->numero) }} (API Orange SMS{{ $smsPret ? '' : ' : non configurée ou coupée, aucun SMS ne part' }}@if (!$smsPret && auth()->user()->isAdmin()) — <a href="{{ route('admin.sms-orange') }}">Paramètres › SMS Orange</a>@endif).</li>
         </ol>
+        @if ($apkUrl)
+            <div class="am-apk">
+                <a class="btn btn-primary btn-sm" href="{{ $apkUrl }}" download>⬇ Télécharger l'application (APK)</a>
+                <span class="hint" style="margin:0">{{ str_replace('.', ',', $apkInfo['taille']) }} Mo · mise à jour du {{ $apkInfo['date'] }}</span>
+                <span class="am-lien">Lien à envoyer au commercial :
+                    <input type="text" readonly value="{{ $apkUrl }}" id="amLienApk" onclick="this.select()">
+                    <button type="button" class="btn btn-sm" onclick="var c=document.getElementById('amLienApk');c.select();navigator.clipboard&&navigator.clipboard.writeText(c.value);this.textContent='Copié ✓'">Copier</button>
+                </span>
+            </div>
+        @else
+            <p class="hint">Fichier APK absent du serveur (<code>public/{{ \App\Http\Controllers\Admin\AppCommerciauxController::APK }}</code>).</p>
+        @endif
         <form method="post" action="{{ route('admin.app-commerciaux.store') }}" class="am-form" style="margin-top:12px">
             @csrf
             <label>Commercial

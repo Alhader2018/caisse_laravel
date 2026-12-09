@@ -324,4 +324,13 @@ class AppCommercialTest extends TestCase
 
         $this->actingAs($admin)->put(route('admin.sms-orange.update'), ['actif' => '1', 'sender_name' => 'NOM BEAUCOUP TROP LONG'])->assertSessionHasErrors('sender_name');
     }
+
+    public function test_apk_telechargeable_par_lien_public(): void
+    {
+        $rep = $this->get('/app-sydraci')->assertOk(); // sans connexion : lien envoyé au commercial
+        $this->assertSame('application/vnd.android.package-archive', $rep->headers->get('Content-Type'));
+        $this->assertStringContainsString('SydraciCommercial.apk', (string) $rep->headers->get('Content-Disposition'));
+        $this->actingAs($this->tdp)->get(route('admin.app-commerciaux'))->assertOk()
+            ->assertSee('Télécharger l\'application (APK)', false)->assertSee(route('app-sydraci'));
+    }
 }

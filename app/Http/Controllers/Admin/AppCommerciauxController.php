@@ -7,11 +7,13 @@ use App\Models\AccesMobile;
 use App\Models\AuditLog;
 use App\Models\Commercial;
 use App\Models\TeteDePont;
+use App\Services\OrangeSmsClient;
 use App\Support\Context;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 /**
  * Paramètres › App commerciaux : accès des commerciaux à l'application mobile SYDRACI.
@@ -23,19 +25,35 @@ use Illuminate\View\View;
  */
 class AppCommerciauxController extends Controller
 {
+    public const APK = 'telechargements/SydraciCommercial.apk';
+
+    /** Téléchargement public de l'APK (lien court /app-sydraci), avec le bon type pour Android. */
+    public function telecharger(): BinaryFileResponse
+    {
+        $apk = public_path(self::APK);
+        abort_unless(is_file($apk), 404, 'Application pas encore disponible.');
+        return response()->download($apk, 'SydraciCommercial.apk', [
+            'Content-Type' => 'application/vnd.android.package-archive',
+            'Cache-Control' => 'no-cache, must-revalidate',
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
+    }
+
     public function index(Request $request, ?array $nouveau = null): View
     {
         $tdp = $this->tdp($request);
         $acces = AccesMobile::with('commercial', 'teteDePont')->get()->keyBy('commercial_id');
         $commerciaux = Commercial::where('actif', true)->orderBy('nom')->get();
-        $apk = public_path('telechargements/SydraciCommercial.apk');
+        $apk = public_path(self::APK);
 
         return view('admin.app-commerciaux', [
             'tdp' => $tdp,
             'commerciaux' => $commerciaux,
             'acces' => $acces,
             'nouveau' => $nouveau,
-            'apkUrl' => is_file($apk) ? asset('telechargements/SydraciCommercial.apk') . '?v=' . filemtime($apk) : null,
+            'apkUrl' => is_file($apk) ? route('app-sydraci') : null,
+            'apkInfo' => is_file($apk) ? ['taille' => round(filesize($apk) / 1048576, 1), 'date' => date('d/m/Y', filemtime($apk))] : null,
+            'smsPret' => OrangeSmsClient::estActif() && app(OrangeSmsClient::class)->estConfigure(),
         ]);
     }
 
