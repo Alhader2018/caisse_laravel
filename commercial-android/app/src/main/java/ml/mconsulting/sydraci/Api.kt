@@ -95,5 +95,5 @@ object Api {
 
 /** Version de l'application envoyée dans l'en-tête User-Agent (sans dépendre de BuildConfig). */
 object BuildConfigLite {
-    const val VERSION = "1.0"
+    const val VERSION = "1.1"
 }

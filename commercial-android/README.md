@@ -7,26 +7,22 @@ Application des commerciaux (CI) : demandes d'**Achat UV** et de **Retrait** pou
 - Kotlin, SDK Android uniquement (aucune bibliothèque), minSdk 23, targetSdk 34.
 - Package : `ml.mconsulting.sydraci`. Charte SYDRACI Distribution (marine `#022C7B`, bleu `#0156A7`, orange `#F47D03`).
 
-## Parcours
+## Parcours (version 1.1, ultra simple)
 
 1. **Configuration** : fichier `.json` téléchargé dans la caisse (*Paramètres › App commerciaux*), ouvert avec
-   l'application ou importé (« Importer le fichier de configuration »). Il contient l'adresse de la caisse et le
-   **jeton du téléphone** ; supprimez-le ensuite du téléphone.
-2. **Code PIN à 4 chiffres** (clavier à l'écran) → `POST /api/commercial/connexion`. La caisse ouvre une session de 12 h.
-   3 codes faux bloquent l'application : la tête de pont donne un nouveau PIN dans la caisse.
-   Le PIN est redemandé à chaque ouverture et après 5 minutes en arrière-plan. Il n'est jamais enregistré sur le téléphone.
-3. **Accueil** : Achat UV / Retrait / Mes demandes du jour.
-4. **Formulaire** : numéro du PDV (saisi, choisi dans le **répertoire** ou dans **Mon portefeuille**), nom, montant
-   (montants rapides 500 000 / 1 000 000 / 2 000 000). Un montant ≤ 25 000 F doit être confirmé (« pas des milliers ? »).
-   Récapitulatif (avertit si le PDV n'est pas dans le portefeuille) puis **Envoyer**.
-5. **Résultat** : référence de la caisse (ex. `R0912-0001`) ; le SMS part chez la tête de pont.
-6. **Mes demandes** : demandes du jour (ou d'un jour précédent) avec leur statut (*En attente*, *Validée*, *Rejetée* + motif),
-   l'état du SMS, et les totaux achats / retraits.
+   l'application. Il contient l'adresse de la caisse et le **jeton du téléphone** ; supprimez-le ensuite.
+2. **Code PIN à 4 chiffres** : logo, nom, clavier. Session de 12 h ; PIN redemandé à chaque ouverture et après
+   5 minutes en arrière-plan ; 3 codes faux bloquent l'application (nouveau PIN donné par la tête de pont).
+3. **Accueil** : deux gros boutons **ACHAT UV** et **RETRAIT**, et « Mes demandes du jour ». « Verrouiller » en haut.
+4. **Demande** : numéro du PDV (tapé ou via **Contacts** : portefeuille ★ puis répertoire du téléphone),
+   montant, **Envoyer**. Une seule confirmation (avec l'alerte « milliers ? » si le montant est ≤ 25 000 F).
+5. **Envoyée ✓** : référence de la caisse, SMS parti chez la tête de pont → **Terminé**.
+6. **Mes demandes du jour** : totaux achats / retraits et statut de chaque demande (en attente, validée, rejetée + motif).
 
 ## Répertoire du commercial
 
-La permission « Contacts » (`READ_CONTACTS`) n'est demandée **que** lorsque le commercial touche « Répertoire »,
-après une explication. S'il refuse, il saisit le numéro ou choisit dans son portefeuille ; un refus définitif propose
+La permission « Contacts » (`READ_CONTACTS`) n'est demandée **que** lorsque le commercial touche « Contacts »
+(après son portefeuille, bouton « Mon répertoire »). S'il refuse, il saisit le numéro ou choisit dans son portefeuille ; un refus définitif propose
 d'ouvrir les réglages Android. Les contacts restent sur le téléphone : seuls le numéro et le nom du PDV choisi
 partent avec la demande. Seuls les numéros maliens valides sont proposés (`+223` / `00223` retirés).
 
