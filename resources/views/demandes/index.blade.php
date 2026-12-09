@@ -32,6 +32,9 @@
         </div>
         <div class="no-print" style="display:flex;gap:8px;flex-wrap:wrap">
             <a class="btn btn-sm" href="{{ $lien([]) }}">Actualiser</a>
+            @if (auth()->user()->isAdmin())
+                <a class="btn btn-sm" href="{{ route('admin.controle-operateur', ['date' => $estAujourdhui ? null : $f['date']]) }}">Contrôle opérateur</a>
+            @endif
             <a class="btn btn-sm" href="{{ route('demandes.export', array_filter(['date' => $f['date'], 'commercial' => $f['commercial'] ?: null, 'type' => $f['type'] ?: null, 'q' => $f['q'] ?: null])) }}">⬇ Excel</a>
         </div>
     </div>
@@ -117,6 +120,10 @@
                     <td><span class="badge badge-{{ $st['badge'] }}">{{ $st['label'] }}</span>
                         @if ($d->statut !== 'en_attente' && $d->traitePar)<span class="cell-sub">par {{ $d->traitePar->nom }} à {{ $d->traite_le?->format('H:i') }}</span>@endif
                         @if ($d->motif_rejet)<span class="cell-sub">{{ $d->motif_rejet }}</span>@endif
+                        @if ($d->controle_statut)
+                            @php $ct = \App\Services\ControleOperateurService::STATUTS[$d->controle_statut] ?? null; @endphp
+                            @if ($ct)<span class="cell-sub" style="color:var(--{{ $d->controle_statut === 'conforme' ? 'ok' : 'danger' }})">Opérateur : {{ $ct['label'] }}</span>@endif
+                        @endif
                     </td>
                     @if ($peutTraiter)
                         <td class="no-print">

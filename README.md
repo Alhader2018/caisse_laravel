@@ -127,6 +127,8 @@ Le numéro de la tête de pont (fiche tête de pont) reçoit les SMS. Un SMS en 
 5 minutes pendant 24 h (5 essais) par `php artisan demandes:renvoyer-sms`, lancé par la tâche Cron ci-dessus.
 Accès des téléphones : *Paramètres › App commerciaux* (numéro du commercial ; à la première ouverture il reçoit un code d'activation par SMS et choisit son code PIN à 4 chiffres ; 3 codes faux bloquent, la tête de pont réinitialise).
 
+Contrôle du lendemain (administrateur seul) : *Demandes › Contrôle opérateur* (`/admin/controle-operateur`). L'admin importe le relevé Excel de l'opérateur de la veille ; le fichier est lu dans le navigateur et chaque demande est déclarée conforme, en écart de montant ou absente du relevé. Une demande validée en écart ou absente ouvre une réclamation au nom du commercial ; un réimport remplace les résultats sans doubler les réclamations.
+
 ### Imprimante ticket (agent « Caisse UV Print »)
 Pour imprimer les tickets **sans fenêtre d'impression** (avec coupe du papier et tiroir-caisse),
 installez sur chaque poste de caisse l'agent Windows téléchargeable dans

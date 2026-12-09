@@ -46,6 +46,8 @@ class Demande extends Model
             'montant' => 'integer',
             'traite_le' => 'datetime',
             'sms_envoye_le' => 'datetime',
+            'montant_operateur' => 'integer',
+            'controle_le' => 'datetime',
         ];
     }
 
@@ -57,6 +59,11 @@ class Demande extends Model
     public function teteDePont(): BelongsTo
     {
         return $this->belongsTo(TeteDePont::class);
+    }
+
+    public function reclamation(): BelongsTo
+    {
+        return $this->belongsTo(Reclamation::class);
     }
 
     public function traitePar(): BelongsTo

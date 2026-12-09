@@ -10,6 +10,7 @@ use App\Http\Controllers\Admin\PortefeuilleController;
 use App\Http\Controllers\Admin\RelaisController;
 use App\Http\Controllers\Admin\SauvegardeController;
 use App\Http\Controllers\Admin\SmsOrangeController;
+use App\Http\Controllers\Admin\ControleOperateurController;
 use App\Http\Controllers\Admin\SocieteController;
 use App\Http\Controllers\Admin\TdpController;
 use App\Http\Controllers\Admin\UserController;
@@ -147,6 +148,10 @@ Route::middleware(['auth', 'role'])->group(function () {
         Route::post('/sms-orange/renvoyer', [SmsOrangeController::class, 'renvoyer'])->middleware('throttle:3,1')->name('sms-orange.renvoyer');
 
         Route::get('/journal-audit', [AuditController::class, 'index'])->name('audit');
+
+        // Contrôle du lendemain : relevé Excel de l'opérateur comparé aux demandes des commerciaux
+        Route::get('/controle-operateur', [ControleOperateurController::class, 'index'])->name('controle-operateur');
+        Route::post('/controle-operateur', [ControleOperateurController::class, 'importer'])->middleware('throttle:10,1')->name('controle-operateur.importer');
 
         // Sauvegardes de la base
         Route::get('/sauvegardes', [SauvegardeController::class, 'index'])->name('sauvegardes');
