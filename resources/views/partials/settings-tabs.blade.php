@@ -11,6 +11,7 @@
             $u->canManage() ? ['admin.ticket', 'Ticket de caisse'] : null,
             $u->canManage() ? ['admin.relais', 'Relais SMS'] : null,
             $u->canManage() ? ['admin.app-commerciaux', 'App commerciaux'] : null,
+            $u->isAdmin() ? ['admin.sms-orange', 'SMS Orange'] : null,
         ]),
         'Comptes' => array_filter([
             $u->isAdmin() ? ['admin.users', 'Utilisateurs'] : null,

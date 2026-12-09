@@ -113,7 +113,9 @@ Les commerciaux envoient leurs demandes d'**achat UV** et de **retrait** depuis 
 enregistrée (page **Demandes** : filtre par date, commercial et type, tableau des numéros chargés ou retirés,
 validation ou rejet par la tête de pont, export) et un SMS part chez la tête de pont par l'**API SMS Orange**.
 
-Dans `.env` (identifiants du portail développeur Orange, application « SMS Mali ») :
+Identifiants Orange (portail développeur Orange, application « SMS Mali ») : **Paramètres › SMS Orange**
+(administrateur) — Client ID, secret (chiffré en base, jamais réaffiché), numéro et nom d'expéditeur, bouton
+« Envoyer un SMS de test », interrupteur d'envoi et renvoi des SMS non partis. À défaut, la caisse lit le `.env` :
 ```bash
 ORANGE_CLIENT_ID=...
 ORANGE_CLIENT_SECRET=...

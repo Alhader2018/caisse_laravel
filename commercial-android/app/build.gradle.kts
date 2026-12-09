@@ -5,11 +5,11 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-// Clé de signature de production : hors du dépôt git (même clé que Relais SMS par défaut).
+// Clé de signature de production SYDRACI (propre à cette application) : hors du dépôt git.
 // Chemin modifiable avec la variable d'environnement SYDRACI_KEYSTORE_PROPERTIES.
 val fichierCle = file(
     System.getenv("SYDRACI_KEYSTORE_PROPERTIES")
-        ?: "C:/Users/MAI/Documents/MesProjets/cles-android/keystore.properties"
+        ?: "C:/Users/MAI/Documents/MesProjets/cles-android/sydraci-keystore.properties"
 )
 val proprietesCle = Properties().apply { if (fichierCle.exists()) fichierCle.inputStream().use { load(it) } }
 

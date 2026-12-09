@@ -275,4 +275,53 @@ class AppCommercialTest extends TestCase
         $this->actingAs($this->tdp2)->post(route('admin.app-commerciaux.store'), ['commercial_id' => $this->badji->id, 'pin' => '2580'])->assertSessionHas('error');
         $this->actingAs($this->agent)->get(route('admin.app-commerciaux'))->assertForbidden();
     }
+
+    public function test_parametrage_sms_orange_dans_la_caisse(): void
+    {
+        $admin = User::factory()->create(['username' => 'admin', 'role' => 'admin']);
+        $this->actingAs($this->tdp)->get(route('admin.sms-orange'))->assertForbidden();
+        $this->actingAs($admin)->get(route('admin.sms-orange'))->assertOk()->assertSee('À configurer');
+
+        $this->actingAs($admin)->put(route('admin.sms-orange.update'), [
+            'actif' => '1', 'client_id' => 'monId', 'client_secret' => 'super-secret', 'sender_number' => '+2230000', 'sender_name' => 'SYDRACI', 'country_code' => '223',
+        ])->assertRedirect(route('admin.sms-orange'));
+        $brut = \App\Models\Parametre::find('orange_sms_client_secret')->valeur;
+        $this->assertNotSame('super-secret', $brut); // chiffré en base
+        $this->assertSame('2230000', \App\Models\Parametre::find('orange_sms_sender_number')->valeur);
+        $page = $this->actingAs($admin)->get(route('admin.sms-orange'))->assertOk()->assertSee('Prêt');
+        $this->assertStringNotContainsString('super-secret', $page->getContent());
+
+        // Secret vide à l'enregistrement suivant : l'ancien est gardé
+        $this->actingAs($admin)->put(route('admin.sms-orange.update'), ['actif' => '1', 'client_id' => 'monId', 'sender_number' => '2230000', 'sender_name' => 'SYDRACI'])->assertRedirect();
+        $this->assertSame($brut, \App\Models\Parametre::find('orange_sms_client_secret')->valeur);
+
+        Http::fake([
+            'api.orange.com/oauth/v3/token' => Http::response(['access_token' => 'tok']),
+            'api.orange.com/smsmessaging/*' => Http::response(['ok' => 1], 201),
+        ]);
+        $this->actingAs($admin)->post(route('admin.sms-orange.test'), ['numero' => '77 98 99 26'])->assertSessionHas('success');
+        Http::assertSent(fn ($r) => str_contains($r->url(), 'oauth') && $r->hasHeader('Authorization', 'Basic ' . base64_encode('monId:super-secret')));
+        Http::assertSent(fn ($r) => str_contains($r->url(), 'tel%3A%2B2230000/requests') && $r['outboundSMSMessageRequest']['senderName'] === 'SYDRACI'
+            && $r['outboundSMSMessageRequest']['address'] === 'tel:+22377989926');
+
+        // Demande d'un commercial : SMS envoyé avec les réglages de la page
+        $s = $this->ouvrirSession($this->badji);
+        $this->demande($s)->assertCreated();
+        $this->assertSame('envoye', Demande::firstOrFail()->sms_statut);
+
+        // Envoi coupé : la demande est enregistrée, le SMS est « désactivé », puis renvoyé une fois réactivé
+        $this->actingAs($admin)->put(route('admin.sms-orange.update'), ['client_id' => 'monId', 'sender_number' => '2230000'])->assertRedirect();
+        $d = Demande::create([
+            'tete_de_pont_id' => $this->t1->id, 'commercial_id' => $this->badji->id, 'journee' => '2026-12-09', 'heure' => '10:15',
+            'type' => 'achat', 'pdv_numero' => '94952221', 'montant' => 500000, 'reference' => 'A0912-0099', 'client_id' => 'coupe-1',
+        ]);
+        app(DemandeSmsService::class)->envoyer($d);
+        $this->assertSame('desactive', $d->fresh()->sms_statut);
+        $this->assertSame('Envoi des SMS coupé dans Paramètres › SMS Orange.', $d->fresh()->sms_erreur);
+        $this->actingAs($admin)->put(route('admin.sms-orange.update'), ['actif' => '1', 'client_id' => 'monId', 'sender_number' => '2230000'])->assertRedirect();
+        $this->actingAs($admin)->post(route('admin.sms-orange.renvoyer'))->assertSessionHas('success', '1 SMS renvoyé(s) aux têtes de pont.');
+        $this->assertSame('envoye', $d->fresh()->sms_statut);
+
+        $this->actingAs($admin)->put(route('admin.sms-orange.update'), ['actif' => '1', 'sender_name' => 'NOM BEAUCOUP TROP LONG'])->assertSessionHasErrors('sender_name');
+    }
 }

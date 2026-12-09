@@ -9,6 +9,7 @@ use App\Http\Controllers\Admin\PdvController;
 use App\Http\Controllers\Admin\PortefeuilleController;
 use App\Http\Controllers\Admin\RelaisController;
 use App\Http\Controllers\Admin\SauvegardeController;
+use App\Http\Controllers\Admin\SmsOrangeController;
 use App\Http\Controllers\Admin\SocieteController;
 use App\Http\Controllers\Admin\TdpController;
 use App\Http\Controllers\Admin\UserController;
@@ -134,6 +135,12 @@ Route::middleware(['auth', 'role'])->group(function () {
         Route::get('/utilisateurs', [UserController::class, 'index'])->name('users');
         Route::post('/utilisateurs', [UserController::class, 'store'])->name('users.store');
         Route::put('/utilisateurs/{user}', [UserController::class, 'update'])->name('users.update');
+
+        // API SMS Orange : SMS envoyés aux têtes de pont pour les demandes des commerciaux
+        Route::get('/sms-orange', [SmsOrangeController::class, 'index'])->name('sms-orange');
+        Route::put('/sms-orange', [SmsOrangeController::class, 'update'])->name('sms-orange.update');
+        Route::post('/sms-orange/test', [SmsOrangeController::class, 'test'])->middleware('throttle:5,1')->name('sms-orange.test');
+        Route::post('/sms-orange/renvoyer', [SmsOrangeController::class, 'renvoyer'])->middleware('throttle:3,1')->name('sms-orange.renvoyer');
 
         Route::get('/journal-audit', [AuditController::class, 'index'])->name('audit');
 

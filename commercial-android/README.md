@@ -63,12 +63,16 @@ export JAVA_HOME=/c/Users/MAI/android-outils/jdk-17.0.21.1+2
 ./gradlew assembleDebug       # APK de test
 ```
 
-Signature : même fichier `keystore.properties` que Relais SMS par défaut (variable `SYDRACI_KEYSTORE_PROPERTIES`
-pour un autre chemin). Gardez toujours la même clé, sinon les mises à jour ne s'installent pas.
+Signature : clé propre à SYDRACI, `C:\Users\MAI\Documents\MesProjets\cles-android\sydraci-commercial.jks`,
+mots de passe dans `sydraci-keystore.properties` (même dossier, **hors du dépôt git** ; variable
+`SYDRACI_KEYSTORE_PROPERTIES` pour un autre chemin). L'APK 1.0 publié dans la caisse est signé avec cette clé :
+**sauvegardez ces deux fichiers**, sans eux aucune mise à jour ne pourra s'installer par-dessus l'application.
+Empreinte SHA-256 du certificat : `F6:61:66:1A:A8:F0:23:82:08:84:72:FC:CF:91:2F:B6:1B:74:2A:57:F1:80:5A:30:E2:57:1E:67:72:A3:3A:77`.
 À chaque version, augmenter `versionCode` / `versionName` dans `app/build.gradle.kts`.
 
-Pour proposer le téléchargement dans la caisse, copier l'APK dans `public/telechargements/SydraciCommercial.apk` :
-le lien apparaît dans *Paramètres › App commerciaux*.
+L'APK est publié dans `public/telechargements/SydraciCommercial.apk` (version 1.0 incluse dans le dépôt) :
+le lien « télécharger l'application » apparaît dans *Paramètres › App commerciaux*. Pour une nouvelle version,
+remplacer ce fichier par `app/build/outputs/apk/release/app-release.apk`.
 
 ## Mise en service d'un commercial
 

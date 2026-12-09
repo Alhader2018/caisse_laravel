@@ -21,8 +21,12 @@ class DemandeSmsService
         if ($demande->sms_statut === 'envoye') {
             return;
         }
+        if (!OrangeSmsClient::estActif()) {
+            $demande->forceFill(['sms_statut' => 'desactive', 'sms_erreur' => 'Envoi des SMS coupé dans Paramètres › SMS Orange.'])->save();
+            return;
+        }
         if (!$this->client->estConfigure()) {
-            $demande->forceFill(['sms_statut' => 'desactive', 'sms_erreur' => 'API Orange SMS non configurée (.env).'])->save();
+            $demande->forceFill(['sms_statut' => 'desactive', 'sms_erreur' => 'API Orange SMS non configurée (Paramètres › SMS Orange).'])->save();
             return;
         }
         $numero = (string) $demande->teteDePont?->numero;
