@@ -12,6 +12,8 @@ use Illuminate\Http\Request;
 use Illuminate\Pagination\Paginator;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\View;
+use Illuminate\Support\Facades\Route;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
@@ -56,9 +58,14 @@ class AppServiceProvider extends ServiceProvider
             $pending = $open && $user->canManage()
                 ? Operation::where('session_caisse_id', $open->id)->where('statut', 'en_attente')->count()
                 : 0;
-            $demandesEnAttente = $tdp && $user->canManage()
-                ? Demande::where('tete_de_pont_id', $tdp->id)->where('statut', 'en_attente')->count()
-                : 0;
+            // Table absente (migration pas encore lancée sur le serveur) : badge à 0 plutôt qu'une page en erreur
+            try {
+                $demandesEnAttente = $tdp && $user->canManage()
+                    ? Demande::where('tete_de_pont_id', $tdp->id)->where('statut', 'en_attente')->count()
+                    : 0;
+            } catch (QueryException) {
+                $demandesEnAttente = 0;
+            }
 
             // Onglets choisis dans Paramètres › Mon menu ; l'onglet de la page affichée reste visible
             // (page ouverte par un lien) pour que l'utilisateur sache où il se trouve.
@@ -67,6 +74,10 @@ class AppServiceProvider extends ServiceProvider
             foreach (Caisse::tabsForRole($user->role) as $key) {
                 $courant = request()->routeIs($key, $key . '.*');
                 if (!in_array($key, $visibles, true) && !$courant) {
+                    continue;
+                }
+                // Cache de routes d'une ancienne version : onglet masqué au lieu de « Route [...] not defined »
+                if (!Route::has($key)) {
                     continue;
                 }
                 $tabs[] = ['route' => $key, 'label' => Caisse::ONGLETS[$key], 'count' => match ($key) { 'validation' => $pending, 'demandes' => $demandesEnAttente, default => 0 }];
