@@ -7,7 +7,7 @@ Application des commerciaux (CI) : demandes d'**Achat UV** et de **Retrait** pou
 - Kotlin, SDK Android uniquement (aucune bibliothèque), minSdk 23, targetSdk 34.
 - Package : `ml.mconsulting.sydraci`. Charte SYDRACI Distribution (marine `#022C7B`, bleu `#0156A7`, orange `#F47D03`).
 
-## Parcours (version 1.2, ultra simple)
+## Parcours (version 1.3, design identique à la maquette)
 
 1. **Activation (première ouverture)** : le commercial tape **son numéro de téléphone** (celui enregistré par la tête de pont),
    reçoit un **code à 6 chiffres par SMS** (API Orange, valable 10 min, 3 essais), puis **choisit son code PIN** (tapé deux fois).

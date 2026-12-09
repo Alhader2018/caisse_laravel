@@ -16,20 +16,25 @@ import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ListView
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import org.json.JSONObject
-import java.util.Locale
+import android.content.res.ColorStateList
+import android.graphics.drawable.RippleDrawable
 import ml.mconsulting.sydraci.Charte.BLEU
+import ml.mconsulting.sydraci.Charte.BLEU_CLAIR
+import ml.mconsulting.sydraci.Charte.BRUN
+import ml.mconsulting.sydraci.Charte.DESACTIVE
+import ml.mconsulting.sydraci.Charte.ORANGE_FONCE
+import ml.mconsulting.sydraci.Charte.SEPARATEUR
+import ml.mconsulting.sydraci.Charte.TOUCHE
 import ml.mconsulting.sydraci.Charte.BORDURE
 import ml.mconsulting.sydraci.Charte.FOND
 import ml.mconsulting.sydraci.Charte.GRIS
@@ -49,7 +54,7 @@ import ml.mconsulting.sydraci.Charte.VERT
  */
 class MainActivity : Activity() {
 
-    private enum class Ecran { NUMERO, CODE_SMS, CHOIX_PIN, CONFIRMATION_PIN, PIN, ACCUEIL, FORMULAIRE, RESULTAT, HISTORIQUE }
+    private enum class Ecran { NUMERO, CODE_SMS, CHOIX_PIN, CONFIRMATION_PIN, PIN, ACCUEIL, FORMULAIRE, CONFIRMATION, RESULTAT, HISTORIQUE }
 
     private lateinit var reglages: Reglages
     private var ecran = Ecran.NUMERO
@@ -98,7 +103,7 @@ class MainActivity : Activity() {
     @Deprecated("Navigation retour simple, sans AndroidX")
     override fun onBackPressed() {
         when (ecran) {
-            Ecran.FORMULAIRE, Ecran.RESULTAT, Ecran.HISTORIQUE -> afficherAccueil()
+            Ecran.FORMULAIRE, Ecran.CONFIRMATION, Ecran.RESULTAT, Ecran.HISTORIQUE -> retour()
             Ecran.CODE_SMS -> afficherNumero()
             Ecran.CHOIX_PIN -> afficherCodeSms()
             Ecran.CONFIRMATION_PIN -> afficherChoixPin()
@@ -224,8 +229,7 @@ class MainActivity : Activity() {
         ecran = Ecran.PIN
         clavier(
             titre = "Bonjour " + reglages.commercial,
-            consigne = "Entrez votre code PIN",
-            sousTitre = reglages.teteDePont.takeIf { it.isNotBlank() }?.let { "Tête de pont : $it" },
+            consigne = null,
             longueur = 4, visible = false, message = message,
             liens = listOf("Code oublié ?" to {
                 AlertDialog.Builder(this)
@@ -265,7 +269,7 @@ class MainActivity : Activity() {
 
     private fun clavier(
         titre: String,
-        consigne: String,
+        consigne: String?,
         longueur: Int,
         visible: Boolean,
         message: String? = null,
@@ -279,24 +283,25 @@ class MainActivity : Activity() {
         longueurSaisie = longueur
         saisieVisible = visible
         auComplet = fin
-        val clair = Color.parseColor("#B9C8E6")
+        // Maquette : fond marine, logo dans un cartouche blanc, titre, points, message, clavier rond
         val racine = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             setBackgroundColor(MARINE)
-            setPadding(dp(20), dp(28), dp(20), dp(20))
+            setPadding(dp(20), dp(34), dp(20), dp(24))
         }
+        window.statusBarColor = MARINE
         racine.addView(FrameLayout(this).apply {
             background = Charte.arrondi(this@MainActivity, Color.WHITE, 18)
-            setPadding(dp(14), dp(8), dp(14), dp(8))
-            addView(logo(90))
+            setPadding(dp(16), dp(10), dp(16), dp(10))
+            addView(logo(if (consigne == null) 120 else 84))
         })
-        racine.addView(Charte.texte(this, titre.trim(), 20f, Color.WHITE, true).apply { gravity = Gravity.CENTER; setPadding(0, dp(16), 0, 0) })
-        if (sousTitre != null) racine.addView(Charte.texte(this, sousTitre, 14f, clair).apply { gravity = Gravity.CENTER })
-        racine.addView(Charte.texte(this, consigne, 15f, Color.WHITE).apply { gravity = Gravity.CENTER; setPadding(0, dp(12), 0, dp(10)) })
+        racine.addView(Charte.texte(this, titre.trim(), 22f, Color.WHITE).apply { typeface = Charte.TITRE; gravity = Gravity.CENTER; setPadding(0, dp(20), 0, 0) })
+        if (sousTitre != null) racine.addView(Charte.texte(this, sousTitre, 14f, BLEU_CLAIR).apply { gravity = Gravity.CENTER })
+        if (consigne != null) racine.addView(Charte.texte(this, consigne, 15f, BLEU_CLAIR).apply { gravity = Gravity.CENTER; setPadding(0, dp(8), 0, 0) })
 
         // Cases : points pour un code secret, chiffres pour un numéro ou le code SMS
-        val ligne = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        val ligne = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; setPadding(0, dp(22), 0, dp(8)) }
         val large = !visible
         cases = (0 until longueur).map { i ->
             TextView(this).apply {
@@ -306,7 +311,7 @@ class MainActivity : Activity() {
                 setTextColor(Color.WHITE)
                 val taille = if (large) dp(18) else dp(32)
                 layoutParams = LinearLayout.LayoutParams(taille, if (large) dp(18) else dp(44)).apply {
-                    val marge = if (large) dp(10) else dp(3)
+                    val marge = if (large) dp(9) else dp(3)
                     setMargins(if (visible && longueur == 8 && i % 2 == 0 && i > 0) dp(9) else marge, 0, marge, 0)
                 }
             }.also { ligne.addView(it) }
@@ -314,8 +319,8 @@ class MainActivity : Activity() {
         racine.addView(ligne)
         messageClavier = Charte.texte(this, message ?: "", 14f, Color.parseColor("#FFC27A"), true).apply {
             gravity = Gravity.CENTER
-            setPadding(0, dp(10), 0, dp(4))
-            minHeight = dp(40)
+            setPadding(0, dp(6), 0, dp(10))
+            minHeight = dp(36)
         }
         racine.addView(messageClavier)
 
@@ -325,12 +330,17 @@ class MainActivity : Activity() {
             rangee.forEach { t ->
                 r.addView(Button(this).apply {
                     text = t
-                    textSize = 26f
+                    textSize = if (t == "⌫") 22f else 26f
+                    typeface = Charte.TITRE
                     setTextColor(Color.WHITE)
                     isAllCaps = false
                     stateListAnimator = null
-                    background = if (t.isEmpty()) null else Charte.arrondi(this@MainActivity, Color.parseColor("#1A4290"), 40)
-                    layoutParams = LinearLayout.LayoutParams(dp(74), dp(74)).apply { setMargins(dp(12), dp(6), dp(12), dp(6)) }
+                    // Chiffres : ronds bleus ; effacer : sans fond (maquette)
+                    background = if (t.isEmpty() || t == "⌫") null
+                        else RippleDrawable(ColorStateList.valueOf(Color.parseColor("#40FFFFFF")), Charte.arrondi(this@MainActivity, TOUCHE, 39), null)
+                    contentDescription = if (t == "⌫") "Effacer un chiffre" else t
+                    setPadding(0, 0, 0, 0)
+                    layoutParams = LinearLayout.LayoutParams(dp(78), dp(78)).apply { setMargins(dp(11), dp(7), dp(11), dp(7)) }
                     isEnabled = t.isNotEmpty()
                     setOnClickListener { touche(t) }
                 })
@@ -340,8 +350,9 @@ class MainActivity : Activity() {
         boutonValider = validation?.let { libelle ->
             Charte.bouton(this, libelle, ORANGE).apply { setOnClickListener { valider() } }.also { racine.addView(it) }
         }
+        racine.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(1, 0, 1f) })
         liens.forEach { (libelle, action) ->
-            racine.addView(Charte.texte(this, libelle, 15f, clair, true).apply {
+            racine.addView(Charte.texte(this, libelle, 14f, BLEU_CLAIR, true).apply {
                 gravity = Gravity.CENTER
                 paintFlags = paintFlags or android.graphics.Paint.UNDERLINE_TEXT_FLAG
                 setPadding(dp(12), dp(12), dp(12), dp(4))
@@ -349,17 +360,21 @@ class MainActivity : Activity() {
             })
         }
         dessinerCases()
-        setContentView(ScrollView(this).apply { isFillViewport = true; setBackgroundColor(MARINE); addView(racine) })
+        setContentView(ScrollView(this).apply {
+            isFillViewport = true
+            setBackgroundColor(MARINE)
+            addView(racine, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        })
     }
 
     private fun dessinerCases() {
         cases.forEachIndexed { i, v ->
             if (saisieVisible) {
                 v.text = if (i < saisie.length) saisie[i].toString() else ""
-                v.background = Charte.arrondi(this, Color.parseColor(if (i == saisie.length) "#33FFFFFF" else "#1A4290"), 8)
+                v.background = Charte.arrondi(this, if (i == saisie.length) Color.parseColor("#33FFFFFF") else TOUCHE, 8)
             } else {
                 v.text = ""
-                v.background = Charte.arrondi(this, if (i < saisie.length) ORANGE else Color.parseColor("#33FFFFFF"), 9)
+                v.background = Charte.arrondi(this, if (i < saisie.length) ORANGE else Color.parseColor("#40FFFFFF"), 9)
             }
         }
         boutonValider?.let { it.isEnabled = saisie.length == longueurSaisie; it.alpha = if (it.isEnabled) 1f else 0.5f }
@@ -393,7 +408,8 @@ class MainActivity : Activity() {
 
     private fun afficherAccueil() {
         ecran = Ecran.ACCUEIL
-        val (racine, contenu) = page(reglages.commercial.ifBlank { "SYDRACI" }, verrou = true)
+        val (racine, contenu) = page(reglages.commercial.ifBlank { "SYDRACI" })
+        contenu.setPadding(dp(18), dp(20), dp(18), dp(20))
 
         val enAttente = FileDemandes.toutes(this)
         if (enAttente.isNotEmpty()) {
@@ -401,49 +417,72 @@ class MainActivity : Activity() {
             contenu.addView(bandeau(
                 if (enErreur > 0) "$enErreur demande(s) refusée(s) : touchez pour voir"
                 else "${enAttente.size} demande(s) en attente de réseau : elles partiront toutes seules",
-                if (enErreur > 0) ROUGE else ORANGE,
-            ).apply { setOnClickListener { afficherHistorique() } })
+                if (enErreur > 0) ROUGE else BRUN,
+            ).apply {
+                (layoutParams as LinearLayout.LayoutParams).apply { topMargin = 0; bottomMargin = dp(16) }
+                setOnClickListener { afficherHistorique() }
+            })
         }
 
-        contenu.addView(grosBouton("ACHAT UV", "↑", ORANGE) { afficherFormulaire("achat") })
-        contenu.addView(grosBouton("RETRAIT", "↓", MARINE) { afficherFormulaire("retrait") })
-        contenu.addView(Charte.bouton(this, "Mes demandes du jour", Color.WHITE, MARINE, BORDURE).apply {
+        contenu.addView(grosBouton("ACHAT UV", Icone.Sorte.HAUT, ORANGE, 0) { afficherFormulaire("achat") })
+        contenu.addView(grosBouton("RETRAIT", Icone.Sorte.BAS, MARINE, 16) { afficherFormulaire("retrait") })
+        val mesDemandes = Charte.bouton(this, "Mes demandes du jour", Color.WHITE, MARINE, BORDURE).apply {
+            minHeight = dp(56)
             (layoutParams as LinearLayout.LayoutParams).topMargin = dp(20)
             setOnClickListener { afficherHistorique() }
-        })
+        }
+        contenu.addView(mesDemandes)
         setContentView(racine)
+
+        // Nombre de demandes du jour (caisse + file d'attente du téléphone)
+        enFond({ Api.demandes(reglages, Numeros.aujourdhui()) }) { rep ->
+            val liste = rep.json?.optJSONArray("demandes")
+            if (ecran == Ecran.ACCUEIL && rep.ok && liste != null) {
+                mesDemandes.text = "Mes demandes du jour (" + (liste.length() + FileDemandes.taille(this)) + ")"
+            }
+        }
     }
 
-    private fun grosBouton(titre: String, fleche: String, couleur: Int, action: () -> Unit): View =
+    private fun grosBouton(titre: String, fleche: Icone.Sorte, couleur: Int, margeHaut: Int, action: () -> Unit): View =
         LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            background = Charte.arrondi(this@MainActivity, couleur, 22)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(150)).apply { topMargin = dp(16) }
+            background = RippleDrawable(ColorStateList.valueOf(Color.parseColor("#33FFFFFF")), Charte.arrondi(this@MainActivity, couleur, 22), null)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(150)).apply { topMargin = dp(margeHaut) }
             isClickable = true
             contentDescription = titre
             setOnClickListener { action() }
-            addView(Charte.texte(this@MainActivity, fleche, 44f, Color.WHITE, true).apply { setPadding(0, 0, dp(16), 0) })
-            addView(Charte.texte(this@MainActivity, titre, 28f, Color.WHITE, true))
+            addView(Icone(this@MainActivity, fleche, Color.WHITE, 2.6f).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(44), dp(44)).apply { rightMargin = dp(16) }
+            })
+            addView(Charte.texte(this@MainActivity, titre, 28f, Color.WHITE).apply { typeface = Charte.TITRE })
         }
 
     // ------------------------------------------------------------------ Formulaire : numéro, montant, Envoyer
 
+    // Saisie gardée quand on revient de l'écran de confirmation (« Corriger »)
+    private var formNumero = ""
+    private var formMontant = ""
     private var nomChoisi = ""
+    private var contactsOuverts = false
+    private var contactsCharges: List<Contact> = emptyList()
+    private var zoneContacts: LinearLayout? = null
 
-    private fun afficherFormulaire(type: String) {
+    private fun afficherFormulaire(type: String, reprise: Boolean = false) {
         ecran = Ecran.FORMULAIRE
         typeForm = type
-        nomChoisi = ""
+        if (!reprise) { formNumero = ""; formMontant = ""; nomChoisi = "" }
+        contactsOuverts = false
         val achat = type == "achat"
-        val couleur = if (achat) ORANGE else MARINE
-        val (racine, contenu) = page(if (achat) "Achat UV" else "Retrait", couleur)
+        val accent = if (achat) ORANGE else MARINE
+        val (racine, contenu) = page(if (achat) "Achat UV" else "Retrait", accent)
+        contenu.setPadding(dp(18), dp(20), dp(18), dp(20))
 
-        contenu.addView(Charte.etiquette(this, "NUMÉRO DU PDV"))
-        val ligne = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        val numero = Charte.champ(this, "8 chiffres", InputType.TYPE_CLASS_PHONE).apply {
-            textSize = 24f
+        contenu.addView(etiquette("NUMÉRO DU PDV", 0))
+        val ligne = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val numero = champ("8 chiffres", InputType.TYPE_CLASS_PHONE).apply {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setText(formNumero)
         }
         champNumero = numero
         ligne.addView(numero)
@@ -451,77 +490,144 @@ class MainActivity : Activity() {
             text = "Contacts"
             isAllCaps = false
             textSize = 15f
+            setTypeface(typeface, Typeface.BOLD)
             setTextColor(BLEU)
             stateListAnimator = null
-            background = Charte.arrondi(this@MainActivity, Color.WHITE, 10, BORDURE)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(56)).apply { leftMargin = dp(8) }
+            background = Charte.arrondi(this@MainActivity, Color.WHITE, 12, BORDURE)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT).apply { leftMargin = dp(8) }
             setPadding(dp(14), 0, dp(14), 0)
-            setOnClickListener { choisirContact() }
+            setOnClickListener { basculerContacts() }
         })
         contenu.addView(ligne)
-        val nomPdv = Charte.texte(this, "", 14f, GRIS).apply { setPadding(dp(4), dp(6), 0, 0) }
+        val nomPdv = Charte.texte(this, "", 14f, GRIS).apply { setPadding(0, dp(8), 0, 0); minHeight = dp(28) }
         contenu.addView(nomPdv)
-        etiquetteNom = nomPdv
+        val zone = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = Charte.arrondi(this@MainActivity, Color.WHITE, 12, BORDURE)
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) }
+        }
+        zoneContacts = zone
+        contenu.addView(zone)
 
-        contenu.addView(Charte.etiquette(this, "MONTANT (FCFA)"))
-        val montant = Charte.champ(this, "Ex. 1500000", InputType.TYPE_CLASS_NUMBER).apply { textSize = 24f }
+        contenu.addView(etiquette("MONTANT (FCFA)", 18))
+        val montant = champ("Ex. 1500000", InputType.TYPE_CLASS_NUMBER).apply { setText(formMontant) }
         contenu.addView(montant)
-        val apercu = Charte.texte(this, "", 16f, couleur, true).apply { setPadding(dp(4), dp(6), 0, 0) }
+        val apercu = Charte.texte(this, "", 16f, accent, true).apply { setPadding(0, dp(8), 0, 0); minHeight = dp(30) }
         contenu.addView(apercu)
-        montant.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-            override fun afterTextChanged(s: Editable?) {
-                val v = s.toString().filter { it.isDigit() }.toLongOrNull()
-                apercu.text = if (v == null) "" else Numeros.montant(v)
-            }
-        })
 
-        contenu.addView(Charte.bouton(this, "Envoyer", couleur).apply {
+        val envoyer = Charte.bouton(this, "Envoyer", accent).apply {
             textSize = 19f
+            typeface = Charte.TITRE
             minHeight = dp(60)
-            (layoutParams as LinearLayout.LayoutParams).topMargin = dp(28)
-            setOnClickListener {
-                val n = Numeros.numero8(numero.text.toString())
-                val m = montant.text.toString().filter { it.isDigit() }.toLongOrNull()
-                when {
-                    !Numeros.estValide(n) -> numero.error = "Numéro invalide : 8 chiffres commençant par 5, 6, 7, 8 ou 9."
-                    m == null || m < 100 -> montant.error = "Indiquez le montant."
-                    m > 100_000_000L -> montant.error = "Montant trop grand (100 millions au plus)."
-                    else -> confirmer(n, nomPourNumero(n), m)
-                }
-            }
-        })
+            (layoutParams as LinearLayout.LayoutParams).topMargin = dp(18)
+            setOnClickListener { if (formulaireValide()) afficherConfirmation() }
+        }
+        contenu.addView(envoyer)
+
+        fun maj() {
+            val n = Numeros.numero8(formNumero)
+            val numOk = Numeros.estValide(n)
+            numero.background = Charte.cadre(this, when {
+                numOk -> VERT
+                n.length >= 8 -> ROUGE
+                else -> BORDURE
+            })
+            nomPdv.text = if (numOk) nomPourNumero(n) else ""
+            val m = formMontant.filter { it.isDigit() }.toLongOrNull()
+            apercu.text = if (m == null || m == 0L) "" else Numeros.montant(m)
+            val ok = formulaireValide()
+            envoyer.isEnabled = ok
+            envoyer.background = Charte.arrondi(this, if (ok) accent else DESACTIVE, 14)
+            if (contactsOuverts) remplirContacts()
+        }
+        numero.addTextChangedListener(apres { t -> if (t != formNumero) { formNumero = t; nomChoisi = "" }; maj() })
+        montant.addTextChangedListener(apres { t -> formMontant = t; maj() })
+        maj()
         setContentView(racine)
-        numero.requestFocus()
+        if (formNumero.isEmpty()) numero.requestFocus()
     }
 
-    private var etiquetteNom: TextView? = null
+    private fun formulaireValide(): Boolean {
+        val m = formMontant.filter { it.isDigit() }.toLongOrNull() ?: 0L
+        return Numeros.estValide(Numeros.numero8(formNumero)) && m in 100..100_000_000L
+    }
+
+    private fun apres(action: (String) -> Unit) = object : TextWatcher {
+        override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+        override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+        override fun afterTextChanged(s: Editable?) = action(s.toString())
+    }
 
     /** Nom du PDV : celui choisi dans les contacts, sinon celui du portefeuille. */
     private fun nomPourNumero(n: String): String =
         nomChoisi.takeIf { it.isNotBlank() } ?: reglages.portefeuille().firstOrNull { it.numero == n }?.nom ?: ""
 
-    /** Une seule confirmation, avec l'alerte « milliers ? » si le montant est très petit. */
-    private fun confirmer(numero: String, nom: String, montant: Long) {
+    // ------------------------------------------------------------------ Confirmation
+
+    private fun afficherConfirmation() {
+        ecran = Ecran.CONFIRMATION
+        val achat = typeForm == "achat"
+        val accent = if (achat) ORANGE else MARINE
+        val numero = Numeros.numero8(formNumero)
+        val montant = formMontant.filter { it.isDigit() }.toLong()
+        val nom = nomPourNumero(numero)
         val petit = montant <= reglages.petitMontantMax
-        val horsPortefeuille = reglages.portefeuille().isNotEmpty() && reglages.portefeuille().none { it.numero == numero }
-        val msg = StringBuilder()
-            .append(if (typeForm == "achat") "ACHAT UV" else "RETRAIT").append("\n\n")
-            .append(Numeros.montant(montant)).append("\n")
-            .append("PDV ").append(Numeros.affiche(numero)).append(if (nom.isNotBlank()) "\n$nom" else "")
-        if (petit) msg.append("\n\n⚠ Montant très petit : ce n'est pas des milliers ?")
-        if (horsPortefeuille) msg.append("\n\n⚠ Ce PDV n'est pas dans votre portefeuille.")
-        AlertDialog.Builder(this)
-            .setTitle("Envoyer cette demande ?")
-            .setMessage(msg.toString())
-            .setPositiveButton(if (petit) "Oui, " + Numeros.montant(montant) else "Envoyer") { _, _ ->
+        val portefeuille = reglages.portefeuille()
+        val horsPortefeuille = portefeuille.isNotEmpty() && portefeuille.none { it.numero == numero }
+
+        val (racine, contenu) = page(if (achat) "Achat UV" else "Retrait", accent)
+        contenu.setPadding(dp(18), dp(22), dp(18), dp(22))
+        contenu.addView(Charte.texte(this, "Envoyer cette demande ?", 21f, TEXTE, true))
+        contenu.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = Charte.arrondi(this@MainActivity, Color.WHITE, 16, BORDURE)
+            setPadding(dp(20), dp(20), dp(20), dp(20))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(14) }
+            addView(Charte.texte(this@MainActivity, if (achat) "Achat UV" else "Retrait", 14f, accent, true))
+            addView(Charte.texte(this@MainActivity, Numeros.montant(montant), 34f, TEXTE).apply { typeface = Charte.TITRE; setPadding(0, dp(8), 0, dp(8)) })
+            addView(Charte.texte(this@MainActivity, "", 16f).apply {
+                text = android.text.SpannableStringBuilder("PDV ").apply {
+                    val debut = length
+                    append(Numeros.affiche(numero))
+                    setSpan(android.text.style.StyleSpan(Typeface.BOLD), debut, length, 0)
+                    if (nom.isNotBlank()) append(" ").append(nom)
+                }
+            })
+        })
+        if (petit) contenu.addView(alerte("Montant très petit : ce n'est pas des milliers ?"))
+        if (horsPortefeuille) contenu.addView(alerte("Ce PDV n'est pas dans votre portefeuille."))
+        contenu.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(1, 0, 1f) })
+
+        val boutons = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(14) }
+        }
+        boutons.addView(Charte.bouton(this, "Corriger", Color.WHITE, TEXTE, BORDURE).apply {
+            minHeight = dp(60)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener { afficherFormulaire(typeForm, reprise = true) }
+        })
+        boutons.addView(Charte.bouton(this, "Envoyer", accent).apply {
+            minHeight = dp(60)
+            textSize = 18f
+            typeface = Charte.TITRE
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 2f).apply { leftMargin = dp(10) }
+            setOnClickListener {
+                isEnabled = false // pas de double envoi
                 val d = DemandeLocale.nouvelle(typeForm, numero, nom, montant, petit)
-                FileDemandes.ajouter(this, d)
+                FileDemandes.ajouter(this@MainActivity, d)
                 envoyerNouvelle(d)
             }
-            .setNegativeButton("Corriger", null)
-            .show()
+        })
+        contenu.addView(boutons)
+        setContentView(racine)
+    }
+
+    private fun alerte(texte: String): TextView = Charte.texte(this, texte, 14.5f, BRUN, true).apply {
+        background = Charte.arrondi(this@MainActivity, JAUNE_FOND, 12)
+        setPadding(dp(14), dp(12), dp(14), dp(12))
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(14) }
     }
 
     private fun envoyerNouvelle(d: DemandeLocale) {
@@ -547,27 +653,32 @@ class MainActivity : Activity() {
     private fun afficherResultat(d: DemandeLocale, reference: String?, erreur: String?) {
         ecran = Ecran.RESULTAT
         val (racine, contenu) = page(null)
+        contenu.setPadding(dp(24), dp(60), dp(24), dp(24))
         contenu.gravity = Gravity.CENTER_HORIZONTAL
-        val (symbole, couleur, titre) = when {
-            reference != null -> Triple("✓", VERT, "Envoyée")
-            erreur != null -> Triple("✕", ROUGE, "Refusée")
-            else -> Triple("⏳", ORANGE, "En attente de réseau")
+        val (sorte, couleur, titre) = when {
+            reference != null -> Triple(Icone.Sorte.OK, VERT, "Envoyée")
+            erreur != null -> Triple(Icone.Sorte.REFUS, ROUGE, "Refusée")
+            else -> Triple(Icone.Sorte.ATTENTE, ORANGE, "En attente de réseau")
         }
-        contenu.addView(Charte.espace(this, 40))
-        contenu.addView(Charte.texte(this, symbole, 72f, couleur, true).apply { gravity = Gravity.CENTER })
-        contenu.addView(Charte.texte(this, titre, 26f, TEXTE, true).apply { gravity = Gravity.CENTER })
+        contenu.addView(Icone(this, sorte, couleur, 2f).apply { layoutParams = LinearLayout.LayoutParams(dp(96), dp(96)); contentDescription = titre })
+        contenu.addView(Charte.texte(this, titre, 28f, TEXTE).apply { typeface = Charte.TITRE; gravity = Gravity.CENTER; setPadding(0, dp(12), 0, 0) })
         contenu.addView(Charte.texte(this, d.libelleType + " · " + Numeros.montant(d.montant) + "\nPDV " + Numeros.affiche(d.pdvNumero), 17f, TEXTE).apply {
             gravity = Gravity.CENTER
-            setPadding(0, dp(14), 0, 0)
+            setPadding(0, dp(12), 0, 0)
         })
         val detail = when {
             reference != null -> "Réf. $reference · SMS envoyé à la tête de pont"
             erreur != null -> erreur
             else -> "Elle partira toute seule au retour du réseau. Ne la refaites pas."
         }
-        contenu.addView(Charte.texte(this, detail, 14f, if (erreur != null) ROUGE else GRIS).apply { gravity = Gravity.CENTER; setPadding(0, dp(10), 0, 0) })
-        contenu.addView(Charte.espace(this, 30))
-        contenu.addView(Charte.bouton(this, "Terminé", MARINE).apply { minHeight = dp(60); setOnClickListener { afficherAccueil() } })
+        contenu.addView(Charte.texte(this, detail, 14f, if (erreur != null) ROUGE else GRIS).apply { gravity = Gravity.CENTER; setPadding(0, dp(12), 0, 0) })
+        contenu.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(1, 0, 1f) })
+        contenu.addView(Charte.bouton(this, "Terminé", MARINE).apply {
+            minHeight = dp(60)
+            textSize = 18f
+            typeface = Charte.TITRE
+            setOnClickListener { afficherAccueil() }
+        })
         setContentView(racine)
     }
 
@@ -576,17 +687,18 @@ class MainActivity : Activity() {
     private fun afficherHistorique() {
         ecran = Ecran.HISTORIQUE
         val (racine, contenu) = page("Mes demandes du jour")
+        contenu.setPadding(dp(18), dp(6), dp(18), dp(16))
         val jourIso = Numeros.aujourdhui()
 
         val locales = FileDemandes.toutes(this)
         if (locales.isNotEmpty()) {
-            contenu.addView(Charte.etiquette(this, "PAS ENCORE ARRIVÉES À LA CAISSE"))
+            contenu.addView(etiquette("PAS ENCORE ARRIVÉES À LA CAISSE", 10))
             locales.forEach { d -> contenu.addView(carteLocale(d)) }
             contenu.addView(Charte.bouton(this, "Renvoyer maintenant", ORANGE).apply { setOnClickListener { envoyerFile(silencieux = false) } })
         }
 
         val zone = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        zone.addView(ProgressBar(this))
+        zone.addView(ProgressBar(this).apply { setPadding(0, dp(20), 0, 0) })
         contenu.addView(zone)
         setContentView(racine)
 
@@ -609,7 +721,7 @@ class MainActivity : Activity() {
                 }
             }
             zone.addView(Charte.carte(this).apply {
-                addView(ligneInfo("Achats UV", Numeros.montant(achats), ORANGE))
+                addView(ligneInfo("Achats UV", Numeros.montant(achats), ORANGE_FONCE))
                 addView(ligneInfo("Retraits", Numeros.montant(retraits), MARINE))
             })
             for (i in 0 until liste.length()) zone.addView(carteServeur(liste.getJSONObject(i)))
@@ -619,25 +731,29 @@ class MainActivity : Activity() {
     private fun carteServeur(o: JSONObject): View = Charte.carte(this).apply {
         val achat = o.optString("type") == "achat"
         val haut = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        haut.addView(Charte.texte(this@MainActivity, Numeros.montant(o.optLong("montant")), 18f, if (achat) ORANGE else MARINE, true)
+        haut.addView(Charte.texte(this@MainActivity, Numeros.montant(o.optLong("montant")), 18f, if (achat) ORANGE_FONCE else MARINE, true)
             .apply { layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) })
         val statut = o.optString("statut")
-        haut.addView(Charte.pastille(this@MainActivity, o.optString("statut_libelle", statut),
-            when (statut) { "validee" -> VERT; "rejetee" -> ROUGE; else -> ORANGE }))
+        val (couleur, fond, libelle) = when (statut) {
+            "validee" -> Triple(VERT, Color.parseColor("#E3F3EA"), "Validée")
+            "rejetee" -> Triple(ROUGE, Color.parseColor("#FDECEC"), "Rejetée")
+            else -> Triple(BRUN, JAUNE_FOND, "En attente")
+        }
+        haut.addView(Charte.pastille(this@MainActivity, o.optString("statut_libelle").takeIf { it.isNotBlank() && it != "null" } ?: libelle, couleur, fond))
         addView(haut)
         val nom = o.optString("nom_contact").takeIf { it.isNotBlank() && it != "null" }
         addView(Charte.texte(this@MainActivity,
             (if (achat) "Achat UV" else "Retrait") + " · " + o.optString("heure") + " · " + Numeros.affiche(o.optString("pdv_numero")) + (if (nom != null) " · $nom" else ""),
             14f, GRIS).apply { setPadding(0, dp(4), 0, 0) })
         val motif = o.optString("motif_rejet").takeIf { it.isNotBlank() && it != "null" }
-        if (statut == "rejetee" && motif != null) addView(Charte.texte(this@MainActivity, "Motif : $motif", 13f, ROUGE))
+        if (statut == "rejetee" && motif != null) addView(Charte.texte(this@MainActivity, "Motif : $motif", 13f, ROUGE).apply { setPadding(0, dp(4), 0, 0) })
     }
 
     private fun carteLocale(d: DemandeLocale): View = Charte.carte(this).apply {
         background = Charte.arrondi(this@MainActivity, if (d.erreur.isNotEmpty()) Color.parseColor("#FDECEC") else JAUNE_FOND, 14, BORDURE)
-        addView(Charte.texte(this@MainActivity, Numeros.montant(d.montant), 18f, if (d.type == "achat") ORANGE else MARINE, true))
+        addView(Charte.texte(this@MainActivity, Numeros.montant(d.montant), 18f, if (d.type == "achat") ORANGE_FONCE else MARINE, true))
         addView(Charte.texte(this@MainActivity, d.libelleType + " · " + Numeros.heure(d.creeLe) + " · " + Numeros.affiche(d.pdvNumero), 14f, GRIS))
-        addView(Charte.texte(this@MainActivity, d.erreur.ifEmpty { "En attente de réseau" }, 13f, if (d.erreur.isNotEmpty()) ROUGE else GRIS))
+        addView(Charte.texte(this@MainActivity, d.erreur.ifEmpty { "En attente de réseau" }, 13f, if (d.erreur.isNotEmpty()) ROUGE else BRUN))
         if (d.erreur.isNotEmpty()) {
             addView(TextView(this@MainActivity).apply {
                 text = "Supprimer"
@@ -676,16 +792,64 @@ class MainActivity : Activity() {
         }
     }
 
-    // ------------------------------------------------------------------ Contacts : portefeuille + répertoire (si autorisé)
+    // ------------------------------------------------------------------ Contacts : liste sous le numéro (portefeuille + répertoire)
 
-    /** Un seul bouton « Contacts » : le portefeuille, plus le répertoire du téléphone si le commercial l'autorise. */
-    private fun choisirContact() {
-        if (Repertoire.autorise(this)) {
-            enFond({ Repertoire.lire(applicationContext) }) { contacts -> afficherListe(fusionner(contacts), proposerRepertoire = false) }
-            return
+    /** « Contacts » ouvre ou ferme la liste sous le champ ; ★ = PDV de mon portefeuille. Taper des chiffres filtre la liste. */
+    private fun basculerContacts() {
+        contactsOuverts = !contactsOuverts
+        if (!contactsOuverts) { zoneContacts?.visibility = View.GONE; return }
+        contactsCharges = reglages.portefeuille()
+        if (Repertoire.autorise(this)) chargerRepertoire()
+        else if (contactsCharges.isEmpty()) demanderRepertoire()
+        remplirContacts()
+    }
+
+    private fun chargerRepertoire() {
+        enFond({ Repertoire.lire(applicationContext) }) { contacts ->
+            contactsCharges = fusionner(contacts)
+            if (ecran == Ecran.FORMULAIRE && contactsOuverts) remplirContacts()
         }
-        val portefeuille = reglages.portefeuille()
-        if (portefeuille.isEmpty()) demanderRepertoire() else afficherListe(portefeuille, proposerRepertoire = true)
+    }
+
+    private fun remplirContacts() {
+        val zone = zoneContacts ?: return
+        zone.removeAllViews()
+        zone.visibility = View.VISIBLE
+        val portefeuille = reglages.portefeuille().map { it.numero }.toSet()
+        val chiffres = formNumero.filter { it.isDigit() }.let { if (it.startsWith("00223")) it.drop(5) else it }
+        val choix = contactsCharges.filter { chiffres.isEmpty() || it.numero.contains(chiffres) }
+        choix.take(40).forEachIndexed { i, c ->
+            if (i > 0) zone.addView(View(this).apply {
+                setBackgroundColor(SEPARATEUR)
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1))
+            })
+            zone.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                minimumHeight = dp(48)
+                setPadding(dp(14), dp(10), dp(14), dp(10))
+                isClickable = true
+                background = RippleDrawable(ColorStateList.valueOf(Color.parseColor("#14022C7B")), null, Charte.arrondi(this@MainActivity, Color.WHITE, 12))
+                addView(Charte.texte(this@MainActivity, (if (c.numero in portefeuille) "★ " else "") + c.nom, 15f, TEXTE, true))
+                addView(Charte.texte(this@MainActivity, Numeros.affiche(c.numero), 15f, GRIS))
+                setOnClickListener {
+                    nomChoisi = if (c.nom != c.numero) c.nom else ""
+                    contactsOuverts = false
+                    zone.visibility = View.GONE
+                    champNumero?.setText(c.numero)
+                    champNumero?.setSelection(c.numero.length)
+                }
+            })
+        }
+        if (choix.isEmpty()) {
+            zone.addView(Charte.texte(this, if (contactsCharges.isEmpty()) "Aucun contact." else "Aucun contact pour ce numéro.", 15f, GRIS)
+                .apply { setPadding(dp(14), dp(12), dp(14), dp(12)) })
+        }
+        if (!Repertoire.autorise(this)) {
+            zone.addView(Charte.texte(this, "+ Ajouter le répertoire du téléphone", 15f, BLEU, true).apply {
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                setOnClickListener { demanderRepertoire() }
+            })
+        }
     }
 
     private fun fusionner(contacts: List<Contact>): List<Contact> {
@@ -702,7 +866,11 @@ class MainActivity : Activity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode != DEMANDE_CONTACTS) return
         if (Repertoire.autorise(this)) {
-            choisirContact()
+            if (ecran == Ecran.FORMULAIRE) {
+                contactsOuverts = true
+                remplirContacts()
+                chargerRepertoire()
+            }
         } else if (Build.VERSION.SDK_INT >= 23 && !shouldShowRequestPermissionRationale(Manifest.permission.READ_CONTACTS)) {
             AlertDialog.Builder(this)
                 .setMessage("Accès aux contacts refusé. Tapez le numéro, ou autorisez l'accès dans les réglages du téléphone.")
@@ -716,87 +884,58 @@ class MainActivity : Activity() {
         }
     }
 
-    /** Liste avec recherche ; ★ = PDV de mon portefeuille. Le choix remplit le numéro (et le nom du PDV). */
-    private fun afficherListe(contacts: List<Contact>, proposerRepertoire: Boolean) {
-        if (contacts.isEmpty()) {
-            Toast.makeText(this, "Aucun numéro malien dans vos contacts : tapez le numéro.", Toast.LENGTH_LONG).show()
-            return
-        }
-        val portefeuille = reglages.portefeuille().map { it.numero }.toSet()
-        val boite = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), 0) }
-        val recherche = Charte.champ(this, "Rechercher un nom ou un numéro")
-        boite.addView(recherche)
-        val liste = ListView(this).apply { layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(380)) }
-        boite.addView(liste)
-        var affiches = contacts
-        fun libelle(c: Contact) = (if (c.numero in portefeuille) "★ " else "") + c.nom + "\n" + Numeros.affiche(c.numero)
-        fun remplir() { liste.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, affiches.map { libelle(it) }) }
-        remplir()
-        val b = AlertDialog.Builder(this).setTitle("Choisir le PDV").setView(boite).setNegativeButton("Fermer", null)
-        if (proposerRepertoire) b.setNeutralButton("Mon répertoire") { _, _ -> demanderRepertoire() }
-        val dialogue = b.create()
-        recherche.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-            override fun afterTextChanged(s: Editable?) {
-                val q = s.toString().trim().lowercase(Locale.FRANCE)
-                val chiffres = q.filter { it.isDigit() }
-                affiches = if (q.isEmpty()) contacts else contacts.filter {
-                    it.nom.lowercase(Locale.FRANCE).contains(q) || (chiffres.isNotEmpty() && it.numero.contains(chiffres))
-                }
-                remplir()
-            }
-        })
-        liste.setOnItemClickListener { _, _, position, _ ->
-            val c = affiches[position]
-            champNumero?.setText(Numeros.affiche(c.numero))
-            champNumero?.error = null
-            nomChoisi = if (c.nom != c.numero) c.nom else ""
-            etiquetteNom?.text = nomChoisi
-            dialogue.dismiss()
-        }
-        dialogue.show()
-    }
-
     // ------------------------------------------------------------------ Outils d'interface
 
-    /** Page avec bandeau de titre (logo + titre) et contenu défilant. */
-    private fun page(titre: String?, couleur: Int = MARINE, verrou: Boolean = false): Pair<View, LinearLayout> {
+    /** Page de la maquette : barre de titre (logo et « Verrouiller » à l'accueil, flèche retour ailleurs) et contenu défilant. */
+    private fun page(titre: String?, couleur: Int = MARINE): Pair<View, LinearLayout> {
         val racine = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(FOND) }
+        window.statusBarColor = if (titre != null) couleur else MARINE
         if (titre != null) {
-            window.statusBarColor = couleur
             val barre = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 setBackgroundColor(couleur)
-                setPadding(dp(12), dp(12), dp(16), dp(12))
+                setPadding(dp(16), dp(14), dp(16), dp(14))
             }
-            if (ecran != Ecran.ACCUEIL) {
+            if (ecran == Ecran.ACCUEIL) {
+                barre.addView(FrameLayout(this).apply {
+                    background = Charte.arrondi(this@MainActivity, Color.WHITE, 10)
+                    setPadding(dp(3), dp(3), dp(3), dp(3))
+                    layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
+                    addView(ImageView(this@MainActivity).apply {
+                        setImageResource(R.drawable.logo_sydraci)
+                        scaleType = ImageView.ScaleType.FIT_CENTER
+                        contentDescription = "SYDRACI Distribution"
+                    })
+                })
+            } else {
                 barre.addView(TextView(this).apply {
                     text = "←"
-                    textSize = 22f
+                    textSize = 24f
+                    gravity = Gravity.CENTER
                     setTextColor(Color.WHITE)
-                    setPadding(dp(4), 0, dp(14), 0)
-                    setOnClickListener { afficherAccueil() }
+                    contentDescription = "Retour"
+                    layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
+                    setOnClickListener { retour() }
                 })
             }
-            barre.addView(FrameLayout(this).apply {
-                background = Charte.arrondi(this@MainActivity, Color.WHITE, 8)
-                setPadding(dp(4), dp(2), dp(4), dp(2))
-                addView(logo(34))
-            })
-            barre.addView(Charte.texte(this, titre, 19f, Color.WHITE, true).apply {
+            barre.addView(Charte.texte(this, titre, 19f, Color.WHITE).apply {
+                typeface = Charte.TITRE
                 setPadding(dp(12), 0, 0, 0)
+                setSingleLine(true)
+                ellipsize = android.text.TextUtils.TruncateAt.END
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             })
-            if (verrou) {
+            if (ecran == Ecran.ACCUEIL) {
                 // Verrouiller : ferme la session, le code PIN sera redemandé
                 barre.addView(TextView(this).apply {
                     text = "Verrouiller"
                     textSize = 14f
+                    gravity = Gravity.CENTER
                     setTextColor(Color.WHITE)
                     background = Charte.arrondi(this@MainActivity, Color.parseColor("#33FFFFFF"), 18)
-                    setPadding(dp(14), dp(8), dp(14), dp(8))
+                    setPadding(dp(14), 0, dp(14), 0)
+                    minHeight = dp(40)
                     setOnClickListener {
                         enFond({ Api.deconnexion(reglages) }) { }
                         reglages.fermerSession()
@@ -805,19 +944,34 @@ class MainActivity : Activity() {
                 })
             }
             racine.addView(barre)
-        } else {
-            window.statusBarColor = MARINE
         }
         val contenu = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(16), dp(16), dp(24))
+            setPadding(dp(18), dp(20), dp(18), dp(20))
         }
         racine.addView(ScrollView(this).apply {
             isFillViewport = true
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
-            addView(contenu)
+            addView(contenu, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         })
         return racine to contenu
+    }
+
+    /** Flèche retour de la barre et touche Retour du téléphone. */
+    private fun retour() {
+        when (ecran) {
+            Ecran.CONFIRMATION -> afficherFormulaire(typeForm, reprise = true)
+            else -> afficherAccueil()
+        }
+    }
+
+    private fun etiquette(t: String, margeHautDp: Int): TextView = Charte.texte(this, t, 13f, GRIS, true).apply {
+        setPadding(0, dp(margeHautDp), 0, dp(8))
+    }
+
+    private fun champ(indice: String, type: Int): EditText = Charte.champ(this, indice, type).apply {
+        textSize = 24f
+        background = Charte.cadre(this@MainActivity, BORDURE)
     }
 
     private fun logo(hauteurDp: Int): ImageView = ImageView(this).apply {

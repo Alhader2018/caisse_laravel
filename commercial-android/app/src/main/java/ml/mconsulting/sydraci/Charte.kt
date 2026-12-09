@@ -19,13 +19,22 @@ object Charte {
     val MARINE = Color.parseColor("#022C7B")
     val BLEU = Color.parseColor("#0156A7")
     val ORANGE = Color.parseColor("#F47D03")
-    val FOND = Color.parseColor("#F4F6FA")
-    val TEXTE = Color.parseColor("#1B2540")
+    val FOND = Color.parseColor("#F3F6FB")
+    val TEXTE = Color.parseColor("#0F1B33")
     val GRIS = Color.parseColor("#6B7690")
     val BORDURE = Color.parseColor("#D9DEE8")
     val VERT = Color.parseColor("#1E8E4F")
     val ROUGE = Color.parseColor("#C62828")
     val JAUNE_FOND = Color.parseColor("#FFF4E5")
+    val BRUN = Color.parseColor("#8A4B00")          // texte sur fond jaune (alerte, « En attente »)
+    val ORANGE_FONCE = Color.parseColor("#B35300")  // montants des achats UV (lisible sur blanc)
+    val BLEU_CLAIR = Color.parseColor("#B9C8E6")    // textes secondaires sur fond marine
+    val TOUCHE = Color.parseColor("#1A4290")        // touches du clavier
+    val DESACTIVE = Color.parseColor("#9AA7BA")
+    val SEPARATEUR = Color.parseColor("#EEF1F6")
+
+    /** Titres (Montserrat 800 dans la maquette) : police système la plus grasse disponible. */
+    val TITRE: Typeface = Typeface.create("sans-serif", Typeface.BOLD)
 
     fun dp(c: Context, v: Int): Int = (v * c.resources.displayMetrics.density + 0.5f).toInt()
 
@@ -43,7 +52,7 @@ object Charte {
             textSize = 16f
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(couleurTexte)
-            background = RippleDrawable(ColorStateList.valueOf(Color.parseColor("#33000000")), arrondi(c, fond, 12, bordure), null)
+            background = RippleDrawable(ColorStateList.valueOf(Color.parseColor("#33000000")), arrondi(c, fond, 14, bordure), null)
             minHeight = dp(c, 52)
             stateListAnimator = null
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
@@ -68,26 +77,33 @@ object Charte {
         textSize = 18f
         setTextColor(TEXTE)
         setHintTextColor(Color.parseColor("#9AA3B8"))
-        background = arrondi(c, Color.WHITE, 10, BORDURE)
+        background = cadre(c, BORDURE)
         setPadding(dp(c, 14), dp(c, 12), dp(c, 14), dp(c, 12))
         setSingleLine(true)
+    }
+
+    /** Champ de saisie de la maquette : fond blanc, bordure de 2 dp (verte si juste, rouge si faux). */
+    fun cadre(c: Context, bordure: Int): GradientDrawable = GradientDrawable().apply {
+        setColor(Color.WHITE)
+        cornerRadius = dp(c, 12).toFloat()
+        setStroke(dp(c, 2), bordure)
     }
 
     fun carte(c: Context): LinearLayout = LinearLayout(c).apply {
         orientation = LinearLayout.VERTICAL
         background = arrondi(c, Color.WHITE, 14, BORDURE)
-        setPadding(dp(c, 16), dp(c, 14), dp(c, 16), dp(c, 14))
+        setPadding(dp(c, 16), dp(c, 12), dp(c, 16), dp(c, 12))
         layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-            .apply { topMargin = dp(c, 12) }
+            .apply { topMargin = dp(c, 10) }
     }
 
-    /** Pastille de statut (« En attente », « Validée », « Rejetée »). */
-    fun pastille(c: Context, t: String, couleur: Int): TextView = TextView(c).apply {
+    /** Pastille de statut (« En attente », « Validée », « Rejetée »), couleurs de la maquette. */
+    fun pastille(c: Context, t: String, couleur: Int, fond: Int): TextView = TextView(c).apply {
         text = t
         textSize = 12f
         setTextColor(couleur)
         setTypeface(typeface, Typeface.BOLD)
-        background = arrondi(c, Color.argb(30, Color.red(couleur), Color.green(couleur), Color.blue(couleur)), 20)
+        background = arrondi(c, fond, 20)
         setPadding(dp(c, 10), dp(c, 3), dp(c, 10), dp(c, 3))
         gravity = Gravity.CENTER
     }
