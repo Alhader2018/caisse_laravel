@@ -19,7 +19,7 @@ data class DemandeLocale(
     val petitMontantConfirme: Boolean,
     val erreur: String = "",     // refus définitif de la caisse (ne repart plus sans action du commercial)
 ) {
-    val libelleType: String get() = if (type == "achat") "Achat UV" else "Retrait"
+    val libelleType: String get() = if (type == "achat") "Envoi UV" else "Retour"
 
     fun pourApi(): JSONObject = JSONObject()
         .put("type", type)

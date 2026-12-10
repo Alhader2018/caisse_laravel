@@ -49,7 +49,7 @@ import ml.mconsulting.sydraci.Charte.VERT
  * Application SYDRACI des commerciaux : une seule activité, écrans construits en code (pas de XML).
  *
  *   Première fois : numéro de téléphone → code reçu par SMS → code PIN choisi (deux fois).
- *   Ensuite : Code PIN → Accueil (Achat UV / Retrait / Mes demandes)
+ *   Ensuite : Code PIN → Accueil (Envoi UV / Retour / Mes demandes)
  *   → Formulaire → Récapitulatif → Résultat (référence de la demande, SMS envoyé à la tête de pont par la caisse).
  */
 class MainActivity : Activity() {
@@ -424,8 +424,8 @@ class MainActivity : Activity() {
             })
         }
 
-        contenu.addView(grosBouton("ACHAT UV", Icone.Sorte.HAUT, ORANGE, 0) { afficherFormulaire("achat") })
-        contenu.addView(grosBouton("RETRAIT", Icone.Sorte.BAS, MARINE, 16) { afficherFormulaire("retrait") })
+        contenu.addView(grosBouton("ENVOI UV", Icone.Sorte.HAUT, ORANGE, 0) { afficherFormulaire("achat") })
+        contenu.addView(grosBouton("RETOUR", Icone.Sorte.BAS, MARINE, 16) { afficherFormulaire("retrait") })
         val mesDemandes = Charte.bouton(this, "Mes demandes du jour", Color.WHITE, MARINE, BORDURE).apply {
             minHeight = dp(56)
             (layoutParams as LinearLayout.LayoutParams).topMargin = dp(20)
@@ -475,7 +475,7 @@ class MainActivity : Activity() {
         contactsOuverts = false
         val achat = type == "achat"
         val accent = if (achat) ORANGE else MARINE
-        val (racine, contenu) = page(if (achat) "Achat UV" else "Retrait", accent)
+        val (racine, contenu) = page(if (achat) "Envoi UV" else "Retour", accent)
         contenu.setPadding(dp(18), dp(20), dp(18), dp(20))
 
         contenu.addView(etiquette("NUMÉRO DU PDV", 0))
@@ -576,7 +576,7 @@ class MainActivity : Activity() {
         val portefeuille = reglages.portefeuille()
         val horsPortefeuille = portefeuille.isNotEmpty() && portefeuille.none { it.numero == numero }
 
-        val (racine, contenu) = page(if (achat) "Achat UV" else "Retrait", accent)
+        val (racine, contenu) = page(if (achat) "Envoi UV" else "Retour", accent)
         contenu.setPadding(dp(18), dp(22), dp(18), dp(22))
         contenu.addView(Charte.texte(this, "Envoyer cette demande ?", 21f, TEXTE, true))
         contenu.addView(LinearLayout(this).apply {
@@ -584,7 +584,7 @@ class MainActivity : Activity() {
             background = Charte.arrondi(this@MainActivity, Color.WHITE, 16, BORDURE)
             setPadding(dp(20), dp(20), dp(20), dp(20))
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(14) }
-            addView(Charte.texte(this@MainActivity, if (achat) "Achat UV" else "Retrait", 14f, accent, true))
+            addView(Charte.texte(this@MainActivity, if (achat) "Envoi UV" else "Retour", 14f, accent, true))
             addView(Charte.texte(this@MainActivity, Numeros.montant(montant), 34f, TEXTE).apply { typeface = Charte.TITRE; setPadding(0, dp(8), 0, dp(8)) })
             addView(Charte.texte(this@MainActivity, "", 16f).apply {
                 text = android.text.SpannableStringBuilder("PDV ").apply {
@@ -721,8 +721,8 @@ class MainActivity : Activity() {
                 }
             }
             zone.addView(Charte.carte(this).apply {
-                addView(ligneInfo("Achats UV", Numeros.montant(achats), ORANGE_FONCE))
-                addView(ligneInfo("Retraits", Numeros.montant(retraits), MARINE))
+                addView(ligneInfo("Envois UV", Numeros.montant(achats), ORANGE_FONCE))
+                addView(ligneInfo("Retours", Numeros.montant(retraits), MARINE))
             })
             for (i in 0 until liste.length()) zone.addView(carteServeur(liste.getJSONObject(i)))
         }
@@ -743,7 +743,7 @@ class MainActivity : Activity() {
         addView(haut)
         val nom = o.optString("nom_contact").takeIf { it.isNotBlank() && it != "null" }
         addView(Charte.texte(this@MainActivity,
-            (if (achat) "Achat UV" else "Retrait") + " · " + o.optString("heure") + " · " + Numeros.affiche(o.optString("pdv_numero")) + (if (nom != null) " · $nom" else ""),
+            (if (achat) "Envoi UV" else "Retour") + " · " + o.optString("heure") + " · " + Numeros.affiche(o.optString("pdv_numero")) + (if (nom != null) " · $nom" else ""),
             14f, GRIS).apply { setPadding(0, dp(4), 0, 0) })
         val motif = o.optString("motif_rejet").takeIf { it.isNotBlank() && it != "null" }
         if (statut == "rejetee" && motif != null) addView(Charte.texte(this@MainActivity, "Motif : $motif", 13f, ROUGE).apply { setPadding(0, dp(4), 0, 0) })

@@ -180,7 +180,7 @@ class CommercialMobileController extends Controller
             'cree_le' => ['nullable', 'date'],
             'petit_montant_confirme' => ['nullable', 'boolean'],
         ], [
-            'type.*' => 'Choisissez « Achat UV » ou « Retrait ».',
+            'type.*' => 'Choisissez « Envoi UV » ou « Retour ».',
             'pdv_numero.*' => 'Numéro du PDV invalide : 8 chiffres commençant par 5, 6, 7, 8 ou 9.',
             'montant.required' => 'Indiquez le montant.',
             'montant.integer' => 'Le montant doit être un nombre entier de francs.',
