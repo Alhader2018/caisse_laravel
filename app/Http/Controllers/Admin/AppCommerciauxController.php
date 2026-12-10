@@ -8,6 +8,8 @@ use App\Models\AccesMobile;
 use App\Models\AuditLog;
 use App\Models\Commercial;
 use App\Models\TeteDePont;
+use App\Models\Parametre;
+use App\Services\DemandeSmsService;
 use App\Services\OrangeSmsClient;
 use App\Support\Context;
 use Illuminate\Http\RedirectResponse;
@@ -55,7 +57,37 @@ class AppCommerciauxController extends Controller
             'apkUrl' => is_file($apk) ? route('app-sydraci') : null,
             'apkInfo' => is_file($apk) ? ['taille' => round(filesize($apk) / 1048576, 1), 'date' => date('d/m/Y', filemtime($apk))] : null,
             'smsPret' => OrangeSmsClient::estActif() && app(OrangeSmsClient::class)->estConfigure(),
+            'smsDemandesActif' => $tdp ? DemandeSmsService::actifPour($tdp) : true,
+            'smsDemandesNumero' => $tdp ? DemandeSmsService::numeroChoisi($tdp) : '',
         ]);
+    }
+
+    /** SMS à la tête de pont après chaque demande : marche/arrêt et numéro qui le reçoit (vide = numéro de la tête de pont). */
+    public function smsDemandes(Request $request): RedirectResponse
+    {
+        $tdp = $this->tdp($request);
+        abort_unless($tdp, 404, 'Aucune tête de pont sélectionnée.');
+        $request->merge(['sms_numero' => CommercialMobileController::numero8((string) $request->input('sms_numero', ''))]);
+        $d = $request->validate([
+            'sms_actif' => ['nullable', 'boolean'],
+            'sms_numero' => ['nullable', 'regex:/^[5-9]\d{7}$/'],
+        ], ['sms_numero.*' => 'Numéro invalide : 8 chiffres commençant par 5, 6, 7, 8 ou 9 (ou laissez vide).']);
+        $actif = $request->boolean('sms_actif');
+        $numero = (string) ($d['sms_numero'] ?? '');
+        if ($numero === CommercialMobileController::numero8((string) $tdp->numero)) {
+            $numero = ''; // même numéro que la tête de pont : rien à retenir
+        }
+        if ($actif && $numero === '' && strlen(CommercialMobileController::numero8((string) $tdp->numero)) !== 8) {
+            return back()->withInput()->with('error', 'La tête de pont n’a pas de numéro de téléphone : indiquez le numéro qui doit recevoir les SMS.');
+        }
+        Parametre::ecrire('demandes_sms_actif_' . $tdp->id, $actif ? '1' : '0');
+        Parametre::ecrire('demandes_sms_numero_' . $tdp->id, $numero);
+        $vers = $numero !== '' ? $numero : (string) $tdp->numero;
+        AuditLog::record($request->user(), 'demandes.sms', 'tete_de_pont', $tdp->id,
+            $actif ? "SMS des demandes envoyé au {$vers} ({$tdp->label()})" : "SMS des demandes coupé ({$tdp->label()})", [], $tdp->id);
+        return redirect()->route('admin.app-commerciaux')->with('success', $actif
+            ? 'Un SMS sera envoyé au ' . trim(chunk_split($vers, 2, ' ')) . ' à chaque demande.'
+            : 'Plus de SMS à chaque demande : les demandes restent visibles dans l’onglet Demandes.');
     }
 
     /** Nouveau commercial saisi à la main (nom, numéro CI, numéro privé) : il reçoit aussitôt l'accès à l'application. */

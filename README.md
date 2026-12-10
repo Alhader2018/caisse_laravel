@@ -112,6 +112,7 @@ Les commerciaux envoient leurs demandes d'**achat UV** et de **retrait** depuis 
 **SYDRACI Commercial** ([commercial-android/README.md](commercial-android/README.md)). Chaque demande est
 enregistrée (page **Demandes** : filtre par date, commercial et type, tableau des numéros chargés ou retirés,
 validation ou rejet par la tête de pont, export) et un SMS part chez la tête de pont par l'**API SMS Orange**.
+Chaque tête de pont règle ce SMS dans *Paramètres › App commerciaux* : le recevoir ou non, et sur quel numéro (par défaut le sien).
 
 Identifiants Orange (portail développeur Orange, application « SMS Mali ») : **Paramètres › SMS Orange**
 (administrateur) — Client ID, secret (chiffré en base, jamais réaffiché), numéro et nom d'expéditeur, bouton

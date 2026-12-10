@@ -304,6 +304,45 @@ class AppCommercialTest extends TestCase
         $this->assertSame('desactive', Demande::first()->sms_statut);
     }
 
+    public function test_la_tete_de_pont_choisit_le_numero_ou_coupe_les_sms_des_demandes(): void
+    {
+        $s = $this->ouvrirSession($this->badji);
+        $this->capturerSms();
+        $this->smsCaptures = [];
+
+        // Par défaut : SMS au numéro de la tête de pont ; la page l'indique
+        $this->actingAs($this->tdp)->get(route('admin.app-commerciaux'))->assertOk()
+            ->assertSee('Recevoir un SMS à chaque demande')->assertSee('un SMS est envoyé au 77 98 99 26', false);
+        $this->demande($s)->assertCreated();
+        $this->assertSame('77989926', $this->smsCaptures[0][0] ?? null);
+
+        // Autre numéro choisi par la tête de pont
+        $this->actingAs($this->tdp)->put(route('admin.app-commerciaux.sms-demandes'), ['sms_actif' => '1', 'sms_numero' => '+223 66 12 34 56'])
+            ->assertRedirect(route('admin.app-commerciaux'))->assertSessionHas('success', 'Un SMS sera envoyé au 66 12 34 56 à chaque demande.');
+        $this->demande($s, ['montant' => 200000])->assertCreated();
+        $this->assertSame('66123456', end($this->smsCaptures)[0]);
+        $this->assertDatabaseHas('audit_logs', ['action' => 'demandes.sms']);
+
+        // Numéro invalide refusé
+        $this->actingAs($this->tdp)->put(route('admin.app-commerciaux.sms-demandes'), ['sms_actif' => '1', 'sms_numero' => '1234'])
+            ->assertSessionHasErrors('sms_numero');
+
+        // SMS coupé : la demande est enregistrée, aucun SMS
+        $n = count($this->smsCaptures);
+        $this->actingAs($this->tdp)->put(route('admin.app-commerciaux.sms-demandes'), ['sms_actif' => '0', 'sms_numero' => '66123456'])
+            ->assertSessionHas('success');
+        $this->demande($s, ['montant' => 300000])->assertCreated();
+        $this->assertCount($n, $this->smsCaptures);
+        $d = Demande::where('montant', 300000)->firstOrFail();
+        $this->assertSame('desactive', $d->sms_statut);
+        $this->assertStringContainsString('coupé par la tête de pont', $d->sms_erreur);
+
+        // Réglage propre à chaque tête de pont : T2 reçoit toujours ses SMS
+        $this->assertTrue(DemandeSmsService::actifPour($this->t2));
+        $this->assertSame('70000002', DemandeSmsService::numeroPour($this->t2));
+        $this->relacherSms();
+    }
+
     public function test_page_demandes_filtre_par_date_commercial_et_type(): void
     {
         $sb = $this->ouvrirSession($this->badji);

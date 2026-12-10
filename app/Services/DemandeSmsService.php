@@ -3,6 +3,8 @@
 namespace App\Services;
 
 use App\Models\Demande;
+use App\Models\Parametre;
+use App\Models\TeteDePont;
 use Throwable;
 
 /**
@@ -29,7 +31,12 @@ class DemandeSmsService
             $demande->forceFill(['sms_statut' => 'desactive', 'sms_erreur' => 'API Orange SMS non configurée (Paramètres › SMS Orange).'])->save();
             return;
         }
-        $numero = (string) $demande->teteDePont?->numero;
+        $tdp = $demande->teteDePont;
+        if ($tdp && !self::actifPour($tdp)) {
+            $demande->forceFill(['sms_statut' => 'desactive', 'sms_erreur' => 'SMS des demandes coupé par la tête de pont (Paramètres › App commerciaux).'])->save();
+            return;
+        }
+        $numero = $tdp ? self::numeroPour($tdp) : '';
         if (strlen(preg_replace('/\D/', '', $numero)) < 8) {
             $demande->forceFill(['sms_statut' => 'echec', 'sms_erreur' => 'La tête de pont n’a pas de numéro de téléphone.'])->save();
             return;
@@ -41,6 +48,24 @@ class DemandeSmsService
             $demande->forceFill(['sms_statut' => 'echec', 'sms_erreur' => mb_substr($e->getMessage(), 0, 250), 'sms_essais' => $demande->sms_essais + 1])->save();
             report($e);
         }
+    }
+
+    /** La tête de pont veut-elle un SMS à chaque demande ? (oui par défaut) */
+    public static function actifPour(TeteDePont $tdp): bool
+    {
+        return Parametre::lire('demandes_sms_actif_' . $tdp->id, '1') === '1';
+    }
+
+    /** Numéro qui reçoit les SMS des demandes : celui choisi par la tête de pont, sinon son propre numéro. */
+    public static function numeroPour(TeteDePont $tdp): string
+    {
+        return (string) (Parametre::lire('demandes_sms_numero_' . $tdp->id) ?: $tdp->numero);
+    }
+
+    /** Numéro choisi à part (vide = numéro de la tête de pont). */
+    public static function numeroChoisi(TeteDePont $tdp): string
+    {
+        return (string) Parametre::lire('demandes_sms_numero_' . $tdp->id, '');
     }
 
     /** SMS à renvoyer : en échec ou jamais partis, de moins de 24 h, moins de 5 essais. */
