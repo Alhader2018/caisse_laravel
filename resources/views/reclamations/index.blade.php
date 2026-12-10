@@ -1,6 +1,7 @@
 @extends('layouts.app')
 @section('title', 'Réclamations')
 @section('content')
+@include('partials.settings-tabs', ['compact' => true])
 @use('App\Support\Caisse')
 @php
     $f = $editing ? [

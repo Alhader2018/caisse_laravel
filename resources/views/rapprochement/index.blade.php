@@ -1,6 +1,7 @@
 @extends('layouts.app')
 @section('title', 'Rapprochement opérateur')
 @section('content')
+@include('partials.settings-tabs', ['compact' => true])
 <section class="tab-panel" data-tab-panel="reconcile">
     <div class="section-header">
         <h2>Rapprochement avec l'opérateur</h2>

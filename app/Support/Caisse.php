@@ -285,15 +285,43 @@ final class Caisse
         'bilan' => 'Bilan', 'tableau' => 'Tableau de bord',
     ];
 
-    /** Onglets visibles par rôle (ordre de la barre de navigation). */
+    /**
+     * Onglets visibles par rôle (ordre de la barre de navigation).
+     * SMS reçus, Journal, Rapprochement et Réclamations n'y sont plus : menu allégé, ces pages sont
+     * dans Paramètres › Suivi (voir partials/settings-tabs).
+     */
     public static function tabsForRole(?string $role): array
     {
         return match ($role) {
-            'agent_saisie' => ['saisie', 'sms', 'demandes', 'journal'],
-            'consulter'    => ['bilan', 'tableau', 'journal', 'demandes', 'pdv', 'sessions', 'reclamations'],
-            'tete_de_pont' => ['validation', 'demandes', 'sessions', 'saisie', 'sms', 'journal', 'pdv', 'rapprochement', 'reclamations', 'bilan'],
-            default        => ['saisie', 'sms', 'demandes', 'journal', 'validation', 'sessions', 'pdv', 'rapprochement', 'reclamations', 'bilan', 'tableau'],
+            'agent_saisie' => ['saisie', 'demandes'],
+            'consulter'    => ['bilan', 'tableau', 'demandes', 'pdv', 'sessions'],
+            'tete_de_pont' => ['validation', 'demandes', 'sessions', 'saisie', 'pdv', 'bilan'],
+            default        => ['saisie', 'demandes', 'validation', 'sessions', 'pdv', 'bilan', 'tableau'],
         };
+    }
+
+    /** Accès aux SMS reçus (page, alerte des nouveaux SMS, panneau « SMS du jour » de la saisie) : mêmes rôles que la route. */
+    public static function accesSms(?string $role): bool
+    {
+        return in_array('sms', array_column(self::pagesSuivi($role), 0), true);
+    }
+
+    /** Pages de suivi rangées dans Paramètres › Suivi, selon les droits des routes (rôles autorisés). */
+    public static function pagesSuivi(?string $role): array
+    {
+        $pages = [
+            'sms' => ['SMS reçus', ['admin', 'tete_de_pont', 'agent_saisie']],
+            'journal' => ['Journal', ['admin', 'tete_de_pont', 'agent_saisie', 'consulter']],
+            'rapprochement' => ['Rapprochement', ['admin', 'tete_de_pont']],
+            'reclamations' => ['Réclamations', ['admin', 'tete_de_pont', 'consulter']],
+        ];
+        $visibles = [];
+        foreach ($pages as $route => [$libelle, $roles]) {
+            if (in_array($role, $roles, true)) {
+                $visibles[] = [$route, $libelle];
+            }
+        }
+        return $visibles;
     }
 
     public static function defaultRouteForRole(?string $role): string

@@ -1,6 +1,7 @@
 @extends('layouts.app')
 @section('title', 'SMS reçus')
 @section('content')
+@include('partials.settings-tabs', ['compact' => true])
 @php
     $fr = fn (string $d) => \Illuminate\Support\Carbon::parse($d)->locale('fr')->isoFormat('dddd D MMMM YYYY');
     $seuilRecent = now()->subMinutes(10);

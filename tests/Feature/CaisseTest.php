@@ -433,11 +433,11 @@ class CaisseTest extends TestCase
     {
         $this->actingAs($this->tdp)->get(route('account.simplifier'))->assertOk()->assertSee('Enregistrer mon menu');
 
-        // La tête de pont ne garde que Saisie et Journal
-        $this->actingAs($this->tdp)->put(route('account.simplifier.update'), ['onglets' => ['saisie', 'journal']])
+        // La tête de pont ne garde que Saisie et Comptes PDV
+        $this->actingAs($this->tdp)->put(route('account.simplifier.update'), ['onglets' => ['saisie', 'pdv']])
             ->assertRedirect(route('account.simplifier'));
         $this->tdp->refresh();
-        $this->assertSame(['saisie', 'journal'], $this->tdp->ongletsVisibles());
+        $this->assertSame(['saisie', 'pdv'], $this->tdp->ongletsVisibles());
         $this->assertSame('saisie', $this->tdp->routeAccueil()); // « Opérations » masqué → premier onglet affiché
         $this->actingAs($this->tdp)->get(route('home'))->assertRedirect(route('saisie'));
 
@@ -588,8 +588,19 @@ class CaisseTest extends TestCase
             ->assertSee('Écran de saisie')->assertDontSee('Sauvegardes')->assertDontSee('Utilisateurs');
         $this->actingAs($this->agent)->get(route('account.simplifier'))->assertOk()->assertDontSee('Écran de saisie');
 
-        // Onglets renommés ; rapprochement dans le menu de la tête de pont, limité à SA tête de pont
-        $this->actingAs($this->tdp)->get(route('journal'))->assertSee('data-tab="rapprochement"', false)->assertSee('Validation');
+        // Menu allégé : SMS reçus, Journal, Rapprochement et Réclamations sont dans Paramètres › Suivi (selon les droits)
+        $this->actingAs($this->tdp)->get(route('journal'))->assertOk()->assertSee('Validation')
+            ->assertDontSee('data-tab="rapprochement"', false)->assertDontSee('data-tab="journal"', false)
+            ->assertDontSee('data-tab="sms"', false)->assertDontSee('data-tab="reclamations"', false)
+            ->assertDontSee('Paramètres du registre')
+            ->assertSeeInOrder(['Suivi', 'SMS reçus', 'Journal', 'Rapprochement', 'Réclamations']);
+        $this->actingAs($this->tdp)->get(route('account.simplifier'))->assertSee('Paramètres du registre')->assertSee(route('rapprochement'));
+        $this->actingAs($this->agent)->get(route('account.password'))->assertOk()
+            ->assertSee(route('sms'))->assertSee(route('journal'))->assertDontSee(route('rapprochement'))->assertDontSee(route('reclamations'));
+        foreach (['sms', 'rapprochement', 'reclamations'] as $page) {
+            $this->actingAs($this->tdp)->get(route($page))->assertOk()->assertSee('settings-groups', false);
+        }
+        // Rapprochement limité à SA tête de pont
         $this->open($this->tdp2, 0, 500000);
         $this->op($this->tdp2, 'achat_uv:especes', 50000, '76000001');
         $this->actingAs($this->tdp)->withSession(['ctx_tdp_id' => $this->t2->id])

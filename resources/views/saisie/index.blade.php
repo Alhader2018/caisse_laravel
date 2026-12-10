@@ -16,7 +16,7 @@
 
 @php
     // Panneau « SMS du jour » à côté du formulaire (pas en modification, ni dans la fenêtre de la page SMS)
-    $panneauSms = !$editing && !request()->boolean('embed') && in_array('sms', Caisse::tabsForRole($user->role), true);
+    $panneauSms = !$editing && !request()->boolean('embed') && Caisse::accesSms($user->role);
 @endphp
 @if ($interfaceSimple)
     @include('saisie.simple')

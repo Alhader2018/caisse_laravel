@@ -1,6 +1,7 @@
 @extends('layouts.app')
 @section('title', 'Journal')
 @section('content')
+@include('partials.settings-tabs', ['compact' => true])
 @php
     $user = auth()->user();
     $qs = fn (array $extra) => route('journal', array_merge(request()->except('page'), $extra));

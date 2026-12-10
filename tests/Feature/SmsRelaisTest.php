@@ -312,8 +312,8 @@ class SmsRelaisTest extends TestCase
         $agent = User::factory()->create(['username' => 'agent', 'role' => 'agent_saisie', 'tete_de_pont_id' => $this->t1->id]);
         $consult = User::factory()->create(['username' => 'consult', 'role' => 'consulter']);
 
-        // Script d'alerte présent sur les pages des rôles qui ont l'onglet SMS, pas pour la consultation
-        $this->actingAs($agent)->get(route('saisie'))->assertOk()->assertSee('js/sms-alerte.js', false)->assertSee('data-tab="sms"', false);
+        // Script d'alerte présent sur les pages des rôles qui ont accès aux SMS (page rangée dans Paramètres › Suivi), pas pour la consultation
+        $this->actingAs($agent)->get(route('saisie'))->assertOk()->assertSee('js/sms-alerte.js', false)->assertDontSee('data-tab="sms"', false);
         $this->actingAs($consult)->get(route('bilan'))->assertOk()->assertDontSee('js/sms-alerte.js', false);
         $this->actingAs($consult)->getJson(route('sms.nouveaux'))->assertForbidden();
 
