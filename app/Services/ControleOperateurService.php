@@ -86,7 +86,7 @@ class ControleOperateurService
     {
         return DB::transaction(function () use ($tdp, $journee, $lignes, $par, $fichier) {
             $demandes = Demande::with('commercial', 'reclamation')->where('tete_de_pont_id', $tdp->id)
-                ->where('journee', $journee)->where('statut', '!=', 'rejetee')->lockForUpdate()->get();
+                ->where('journee', $journee)->where('statut', '!=', 'rejetee')->whereIn('type', ['achat', 'retrait'])->lockForUpdate()->get();
             ['resultats' => $resultats, 'restantes' => $restantes] = self::rapprocher($demandes, $lignes);
 
             $compte = ['conforme' => 0, 'ecart' => 0, 'absente' => 0, 'reclamations' => 0];

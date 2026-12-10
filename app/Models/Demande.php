@@ -6,13 +6,14 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 /**
- * Demande d'achat UV ou de retrait faite par un commercial depuis l'application mobile.
+ * Demande d'achat UV, de retrait ou de versement (espèces remises à la tête de pont, sans PDV)
+ * faite par un commercial depuis l'application mobile.
  * Elle arrive « en attente » sur la page Demandes ; la tête de pont la valide ou la rejette.
  * Un SMS au format fixe est envoyé en même temps au numéro de la tête de pont (API Orange SMS).
  */
 class Demande extends Model
 {
-    public const TYPES = ['achat' => 'Achat UV', 'retrait' => 'Retrait'];
+    public const TYPES = ['achat' => 'Achat UV', 'retrait' => 'Retrait', 'versement' => 'Versement'];
 
     public const STATUTS = [
         'en_attente' => ['label' => 'En attente', 'badge' => 'warn'],
@@ -71,11 +72,11 @@ class Demande extends Model
         return $this->belongsTo(User::class, 'traite_par');
     }
 
-    /** Référence lisible : A0912-0001 (achat) / R0912-0001 (retrait), numérotée par jour et par tête de pont. */
+    /** Référence lisible : A0912-0001 (achat) / R0912-0001 (retrait) / V0912-0001 (versement), numérotée par jour et par tête de pont. */
     public static function prochaineReference(int $tdpId, string $journee, string $type): string
     {
         $n = self::where('tete_de_pont_id', $tdpId)->where('journee', $journee)->count() + 1;
-        $prefixe = ($type === 'achat' ? 'A' : 'R') . substr($journee, 8, 2) . substr($journee, 5, 2) . '-';
+        $prefixe = (['achat' => 'A', 'versement' => 'V'][$type] ?? 'R') . substr($journee, 8, 2) . substr($journee, 5, 2) . '-';
         do {
             $ref = $prefixe . str_pad((string) $n, 4, '0', STR_PAD_LEFT);
             $n++;
@@ -89,8 +90,8 @@ class Demande extends Model
         $this->loadMissing('commercial');
         $c = $this->commercial;
         return implode("\n", array_filter([
-            'SYDRACI ' . ($this->type === 'achat' ? 'ACHAT UV' : 'RETRAIT'),
-            'PDV ' . $this->pdv_numero . ($this->nom_contact !== '' ? ' (' . $this->nom_contact . ')' : ''),
+            'SYDRACI ' . (['achat' => 'ACHAT UV', 'versement' => 'VERSEMENT'][$this->type] ?? 'RETRAIT'),
+            $this->pdv_numero !== '' ? 'PDV ' . $this->pdv_numero . ($this->nom_contact !== '' ? ' (' . $this->nom_contact . ')' : '') : null,
             'Montant ' . number_format($this->montant, 0, ',', ' ') . ' F',
             'CI ' . ($c?->nom ?? '') . ($c?->numero ? ' ' . $c->numero : ''),
             $this->journee->format('d/m') . ' ' . $this->heure . ' Ref ' . $this->reference,

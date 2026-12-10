@@ -13,6 +13,7 @@
     .dm-filtres input, .dm-filtres select { width:auto; min-width:150px; }
     .dm-achat { color:var(--danger); }
     .dm-retrait { color:var(--ok); }
+    .dm-versement { color:var(--primary); }
     .dm-table td.num, .dm-table th.num { text-align:right; white-space:nowrap; font-variant-numeric:tabular-nums; }
     .dm-table tfoot td { font-weight:700; border-top:2px solid var(--border-strong); }
     .dm-num { font-weight:700; font-variant-numeric:tabular-nums; white-space:nowrap; }
@@ -28,7 +29,7 @@
     <div class="section-header">
         <div>
             <h2>Demandes des commerciaux <span class="badge badge-muted" style="margin-left:6px">{{ $totaux['nombre'] }}</span></h2>
-            <p class="hint" style="margin:2px 0 0">Achats UV et retraits envoyés depuis l'application mobile SYDRACI · {{ $tdp?->nom ?? 'aucune tête de pont' }} · {{ $frDate }}</p>
+            <p class="hint" style="margin:2px 0 0">Achats UV, retraits et versements envoyés depuis l'application mobile SYDRACI · {{ $tdp?->nom ?? 'aucune tête de pont' }} · {{ $frDate }}</p>
         </div>
         <div class="no-print" style="display:flex;gap:8px;flex-wrap:wrap">
             <a class="btn btn-sm" href="{{ $lien([]) }}">Actualiser</a>
@@ -51,9 +52,10 @@
         </label>
         <label>Type
             <select name="type" onchange="this.form.submit()">
-                <option value="">Achat et retrait</option>
+                <option value="">Tous</option>
                 <option value="achat" @selected($f['type'] === 'achat')>Achat UV</option>
                 <option value="retrait" @selected($f['type'] === 'retrait')>Retrait</option>
+                <option value="versement" @selected($f['type'] === 'versement')>Versement</option>
             </select>
         </label>
         <label>Numéro<input type="search" name="q" value="{{ $f['q'] }}" inputmode="numeric" placeholder="PDV" style="min-width:120px"></label>
@@ -67,13 +69,14 @@
         <article class="kpi-card"><div class="kpi-label">Demandes</div><div class="kpi-value">{{ $totaux['nombre'] }}</div><div class="kpi-meta">{{ $nomCommercial ? $nomCommercial : 'tous les commerciaux' }}</div></article>
         <article class="kpi-card"><div class="kpi-label">Achats UV</div><div class="kpi-value dm-achat">{{ fcfa($totaux['achat']) }}</div><div class="kpi-meta">hors demandes rejetées</div></article>
         <article class="kpi-card"><div class="kpi-label">Retraits</div><div class="kpi-value dm-retrait">{{ fcfa($totaux['retrait']) }}</div><div class="kpi-meta">hors demandes rejetées</div></article>
+        <article class="kpi-card"><div class="kpi-label">Versements</div><div class="kpi-value dm-versement">{{ fcfa($totaux['versement']) }}</div><div class="kpi-meta">espèces remises, hors rejetées</div></article>
         <article class="kpi-card"><div class="kpi-label">En attente</div><div class="kpi-value">{{ $totaux['en_attente'] }}</div><div class="kpi-meta">{{ $peutTraiter ? 'à valider ou rejeter' : 'traitées par la tête de pont' }}</div></article>
     </div>
 
     <h3 style="margin:18px 0 8px">Par commercial</h3>
     <div class="table-wrap">
         <table class="dm-table">
-            <thead><tr><th>Commercial</th><th class="num">Demandes</th><th class="num">Achat</th><th class="num">Retrait</th><th class="num">Retrait − achat</th><th class="num">En attente</th></tr></thead>
+            <thead><tr><th>Commercial</th><th class="num">Demandes</th><th class="num">Achat</th><th class="num">Retrait</th><th class="num">Retrait − achat</th><th class="num">Versement</th><th class="num">En attente</th></tr></thead>
             <tbody>
             @forelse ($parCommercial as $g)
                 @php $cid = $g['commercial']?->id; $actif = $f['commercial'] === $cid; @endphp
@@ -83,37 +86,39 @@
                     <td class="num dm-achat">{{ $g['achat'] ? fcfa($g['achat']) : '' }}</td>
                     <td class="num dm-retrait">{{ $g['retrait'] ? fcfa($g['retrait']) : '' }}</td>
                     <td class="num">{{ fcfa($g['retrait'] - $g['achat'], true) }}</td>
+                    <td class="num dm-versement">{{ $g['versement'] ? fcfa($g['versement']) : '' }}</td>
                     <td class="num">{{ $g['en_attente'] ?: '' }}</td>
                 </tr>
             @empty
-                <tr><td colspan="6" class="empty-cell">Aucune demande pour ces filtres.</td></tr>
+                <tr><td colspan="7" class="empty-cell">Aucune demande pour ces filtres.</td></tr>
             @endforelse
             </tbody>
         </table>
     </div>
     @if ($parCommercial->isNotEmpty())<p class="hint no-print" style="margin:6px 0 0">Cliquez sur un commercial pour ne voir que ses demandes ; cliquez à nouveau pour les revoir toutes.</p>@endif
 
-    <h3 style="margin:22px 0 8px">Numéros chargés ou retirés{{ $nomCommercial ? ' · ' . $nomCommercial : '' }}</h3>
+    <h3 style="margin:22px 0 8px">Numéros chargés, retirés et versements{{ $nomCommercial ? ' · ' . $nomCommercial : '' }}</h3>
     <div class="table-wrap">
         <table class="dm-table">
-            <thead><tr><th>Heure</th><th>Numéro</th><th>CI demandeur</th><th class="num">Achat</th><th class="num">Retrait</th><th>Référence / SMS</th><th>Statut</th>@if ($peutTraiter)<th class="no-print">Action</th>@endif</tr></thead>
+            <thead><tr><th>Heure</th><th>Numéro</th><th>CI demandeur</th><th class="num">Achat</th><th class="num">Retrait</th><th class="num">Versement</th><th>Référence / SMS</th><th>Statut</th>@if ($peutTraiter)<th class="no-print">Action</th>@endif</tr></thead>
             <tbody>
             @forelse ($liste as $d)
                 @php
                     $st = Demande::STATUTS[$d->statut] ?? ['label' => $d->statut, 'badge' => 'muted'];
                     $pf = $portefeuilles[$d->pdv_numero] ?? null;
-                    $hors = $pf !== $d->commercial_id;
+                    $hors = $d->type !== 'versement' && $pf !== $d->commercial_id;
                 @endphp
                 <tr>
                     <td>{{ $d->heure }}</td>
                     <td>
-                        <span class="dm-num">{{ fpdv($d->pdv_numero) }}</span>
+                        @if ($d->type === 'versement')<span class="dm-num">Versement</span><span class="cell-sub">espèces remises à la tête de pont</span>@else<span class="dm-num">{{ fpdv($d->pdv_numero) }}</span>@endif
                         @if ($d->nom_contact !== '')<span class="cell-sub">{{ $d->nom_contact }}</span>@endif
                         @if ($hors)<span class="cell-sub" style="color:var(--warning)">{{ $pf ? 'PDV d’un autre commercial' : 'Hors annuaire' }}</span>@endif
                     </td>
                     <td>{{ $d->commercial?->nom }} <span class="cell-sub" style="display:inline">{{ fpdv($d->commercial?->numero) }}</span></td>
                     <td class="num dm-achat">{{ $d->type === 'achat' ? fcfa($d->montant) : '' }}</td>
                     <td class="num dm-retrait">{{ $d->type === 'retrait' ? fcfa($d->montant) : '' }}</td>
+                    <td class="num dm-versement">{{ $d->type === 'versement' ? fcfa($d->montant) : '' }}</td>
                     <td><code>{{ $d->reference }}</code>
                         <span class="cell-sub" style="{{ $d->sms_statut === 'echec' ? 'color:var(--danger)' : '' }}" title="{{ $d->sms_erreur }}">{{ Demande::SMS_STATUTS[$d->sms_statut] ?? $d->sms_statut }}{{ $d->sms_envoye_le ? ' à ' . $d->sms_envoye_le->format('H:i') : '' }}</span>
                     </td>
@@ -140,11 +145,11 @@
                     @endif
                 </tr>
             @empty
-                <tr><td colspan="{{ $peutTraiter ? 8 : 7 }}" class="empty-cell">Aucune demande pour ces filtres. Les demandes arrivent ici dès qu'un commercial les envoie depuis l'application.</td></tr>
+                <tr><td colspan="{{ $peutTraiter ? 9 : 8 }}" class="empty-cell">Aucune demande pour ces filtres. Les demandes arrivent ici dès qu'un commercial les envoie depuis l'application.</td></tr>
             @endforelse
             </tbody>
             @if ($liste->isNotEmpty())
-                <tfoot><tr><td colspan="3">Total (hors rejetées)</td><td class="num dm-achat">{{ fcfa($totaux['achat']) }}</td><td class="num dm-retrait">{{ fcfa($totaux['retrait']) }}</td><td colspan="{{ $peutTraiter ? 3 : 2 }}">Retrait − achat : {{ fcfa($totaux['retrait'] - $totaux['achat'], true) }}</td></tr></tfoot>
+                <tfoot><tr><td colspan="3">Total (hors rejetées)</td><td class="num dm-achat">{{ fcfa($totaux['achat']) }}</td><td class="num dm-retrait">{{ fcfa($totaux['retrait']) }}</td><td class="num dm-versement">{{ fcfa($totaux['versement']) }}</td><td colspan="{{ $peutTraiter ? 3 : 2 }}">Retrait − achat : {{ fcfa($totaux['retrait'] - $totaux['achat'], true) }}</td></tr></tfoot>
             @endif
         </table>
     </div>

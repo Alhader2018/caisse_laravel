@@ -49,10 +49,11 @@ class DemandeController extends Controller
                     'nombre' => $l->count(),
                     'achat' => (int) $ok->where('type', 'achat')->sum('montant'),
                     'retrait' => (int) $ok->where('type', 'retrait')->sum('montant'),
+                    'versement' => (int) $ok->where('type', 'versement')->sum('montant'),
                     'en_attente' => $l->where('statut', 'en_attente')->count(),
                 ];
             })
-            ->sortByDesc(fn ($g) => $g['achat'] + $g['retrait'])->values();
+            ->sortByDesc(fn ($g) => $g['achat'] + $g['retrait'] + $g['versement'])->values();
 
         $q = $filtrer(clone $base);
         if ($f['commercial'] > 0) {
@@ -73,6 +74,7 @@ class DemandeController extends Controller
                 'nombre' => $liste->count(),
                 'achat' => (int) $valides->where('type', 'achat')->sum('montant'),
                 'retrait' => (int) $valides->where('type', 'retrait')->sum('montant'),
+                'versement' => (int) $valides->where('type', 'versement')->sum('montant'),
                 'en_attente' => $liste->where('statut', 'en_attente')->count(),
             ],
             'portefeuilles' => $portefeuilles,
@@ -86,7 +88,7 @@ class DemandeController extends Controller
     {
         $this->verifier($request, $demande);
         $demande->forceFill(['statut' => 'validee', 'traite_par' => $request->user()->id, 'traite_le' => now(), 'motif_rejet' => null])->save();
-        AuditLog::record($request->user(), 'demande.valider', 'demande', $demande->id, "Demande {$demande->reference} validée ({$demande->commercial?->nom}, " . Demande::TYPES[$demande->type] . ' ' . fcfa($demande->montant) . ", PDV {$demande->pdv_numero})", [], $demande->tete_de_pont_id);
+        AuditLog::record($request->user(), 'demande.valider', 'demande', $demande->id, "Demande {$demande->reference} validée ({$demande->commercial?->nom}, " . Demande::TYPES[$demande->type] . ' ' . fcfa($demande->montant) . ($demande->pdv_numero !== '' ? ", PDV {$demande->pdv_numero}" : '') . ')', [], $demande->tete_de_pont_id);
         return back()->with('success', "Demande {$demande->reference} validée.");
     }
 
@@ -117,10 +119,10 @@ class DemandeController extends Controller
             $q->where('commercial_id', $f['commercial']);
         }
         $liste = $q->orderBy('heure')->orderBy('id')->get();
-        $titres = ['Date', 'Heure', 'Numéro PDV', 'Nom du contact', 'Commercial', 'N° commercial', 'Achat', 'Retrait', 'Référence', 'Statut', 'SMS'];
+        $titres = ['Date', 'Heure', 'Numéro PDV', 'Nom du contact', 'Commercial', 'N° commercial', 'Achat', 'Retrait', 'Versement', 'Référence', 'Statut', 'SMS'];
         $lignes = $liste->map(fn (Demande $d) => [
             $d->journee->format('d/m/Y'), $d->heure, $d->pdv_numero, $d->nom_contact, (string) $d->commercial?->nom, (string) $d->commercial?->numero,
-            $d->type === 'achat' ? $d->montant : '', $d->type === 'retrait' ? $d->montant : '', $d->reference,
+            $d->type === 'achat' ? $d->montant : '', $d->type === 'retrait' ? $d->montant : '', $d->type === 'versement' ? $d->montant : '', $d->reference,
             Demande::STATUTS[$d->statut]['label'] ?? $d->statut, Demande::SMS_STATUTS[$d->sms_statut] ?? $d->sms_statut,
         ]);
         $nom = 'demandes-' . $f['date'];
@@ -137,7 +139,7 @@ class DemandeController extends Controller
         }
         $x = (new XlsxWriter('Demandes'))->colonne('Date', 'texte', 12)->colonne('Heure', 'texte', 8)->colonne('Numéro PDV', 'texte', 14)
             ->colonne('Nom du contact', 'texte', 24)->colonne('Commercial', 'texte', 20)->colonne('N° commercial', 'texte', 14)
-            ->colonne('Achat', 'nombre', 14)->colonne('Retrait', 'nombre', 14)->colonne('Référence', 'texte', 14)
+            ->colonne('Achat', 'nombre', 14)->colonne('Retrait', 'nombre', 14)->colonne('Versement', 'nombre', 14)->colonne('Référence', 'texte', 14)
             ->colonne('Statut', 'texte', 12)->colonne('SMS', 'texte', 18);
         foreach ($lignes as $l) {
             $x->ligne($l);
@@ -153,7 +155,7 @@ class DemandeController extends Controller
         return [
             'date' => preg_match('/^\d{4}-\d{2}-\d{2}$/', $date) ? $date : CaisseService::today(),
             'commercial' => (int) $request->query('commercial', 0),
-            'type' => in_array($request->query('type'), ['achat', 'retrait'], true) ? (string) $request->query('type') : '',
+            'type' => in_array($request->query('type'), ['achat', 'retrait', 'versement'], true) ? (string) $request->query('type') : '',
             'q' => substr((string) preg_replace('/\D/', '', (string) $request->query('q', '')), 0, 8),
         ];
     }

@@ -21,8 +21,8 @@ android {
         applicationId = "ml.mconsulting.sydraci"
         minSdk = 23
         targetSdk = 34
-        versionCode = 6
-        versionName = "1.3.2"
+        versionCode = 7
+        versionName = "1.4.0"
     }
 
     signingConfigs {

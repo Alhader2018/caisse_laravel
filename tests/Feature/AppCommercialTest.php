@@ -343,6 +343,31 @@ class AppCommercialTest extends TestCase
         $this->relacherSms();
     }
 
+    public function test_versement_sans_pdv_valide_par_la_tete_de_pont(): void
+    {
+        $s = $this->ouvrirSession($this->badji);
+        $this->capturerSms();
+        $this->smsCaptures = [];
+
+        $r = $this->demande($s, ['type' => 'versement', 'pdv_numero' => '', 'nom_contact' => 'ignoré', 'montant' => 2000000])->assertCreated()
+            ->assertJsonPath('demande.type', 'versement')->assertJsonPath('demande.pdv_numero', '');
+        $this->assertSame('V0912-0001', $r->json('demande.reference'));
+        $this->assertStringStartsWith("SYDRACI VERSEMENT\nMontant 2 000 000 F\nCI Badji 91968466", $this->smsCaptures[0][1] ?? '');
+
+        // Un PDV n'est pas exigé pour un versement, mais l'est toujours pour un retour
+        $this->demande($s, ['type' => 'retrait', 'pdv_numero' => ''])->assertStatus(422);
+        $this->demande($s, ['type' => 'autre'])->assertStatus(422)->assertJsonPath('error', 'Choisissez « Envoi UV », « Retour » ou « Versement ».');
+
+        $this->actingAs($this->tdp)->get(route('demandes', ['date' => '2026-12-09']))->assertOk()
+            ->assertSee('Versements')->assertSee('espèces remises à la tête de pont')->assertSee(fcfa(2000000), false);
+        $this->actingAs($this->tdp)->get(route('demandes', ['date' => '2026-12-09', 'type' => 'versement']))->assertOk()->assertSee('V0912-0001');
+        $d = Demande::firstOrFail();
+        $this->actingAs($this->tdp)->post(route('demandes.valider', $d))->assertSessionHas('success');
+        $this->assertSame('validee', $d->fresh()->statut);
+        $this->actingAs($this->tdp)->get(route('demandes.export', ['date' => '2026-12-09']))->assertOk();
+        $this->relacherSms();
+    }
+
     public function test_page_demandes_filtre_par_date_commercial_et_type(): void
     {
         $sb = $this->ouvrirSession($this->badji);
@@ -353,9 +378,9 @@ class AppCommercialTest extends TestCase
 
         $page = $this->actingAs($this->tdp)->get(route('demandes'))->assertOk();
         $page->assertSee('Demandes des commerciaux')->assertSee('94 95 22 21')->assertSee('Boutique Awa')
-            ->assertSee('Badji')->assertSee('Djibo')->assertSee('Numéros chargés ou retirés')
+            ->assertSee('Badji')->assertSee('Djibo')->assertSee('Numéros chargés, retirés et versements')
             ->assertSee('PDV d’un autre commercial'); // 90966439 est dans le portefeuille de Djibo
-        $this->assertSame(['nombre' => 3, 'achat' => 2000000, 'retrait' => 6500000, 'en_attente' => 3], $page->viewData('totaux'));
+        $this->assertSame(['nombre' => 3, 'achat' => 2000000, 'retrait' => 6500000, 'versement' => 0, 'en_attente' => 3], $page->viewData('totaux'));
 
         $p2 = $this->actingAs($this->tdp)->get(route('demandes', ['commercial' => $this->badji->id]))->assertOk();
         $this->assertCount(2, $p2->viewData('liste'));

@@ -24,7 +24,7 @@ class ControleOperateurController extends Controller
         $tdp = Context::tdp($request->user());
         $journee = $this->journee((string) $request->query('date', ''));
         $liste = Demande::with('commercial', 'reclamation')->where('tete_de_pont_id', $tdp?->id ?? 0)
-            ->where('journee', $journee)->orderBy('heure')->orderBy('id')->get();
+            ->where('journee', $journee)->whereIn('type', ['achat', 'retrait'])->orderBy('heure')->orderBy('id')->get(); // les versements (espèces) ne sont pas sur le relevé opérateur
         $comptees = $liste->where('statut', '!=', 'rejetee');
 
         return view('demandes.controle', [

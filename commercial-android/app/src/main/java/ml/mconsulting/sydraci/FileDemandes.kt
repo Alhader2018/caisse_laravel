@@ -11,7 +11,7 @@ import java.util.UUID
  */
 data class DemandeLocale(
     val clientId: String,
-    val type: String,            // "achat" | "retrait"
+    val type: String,            // "achat" | "retrait" | "versement" (sans PDV)
     val pdvNumero: String,
     val nomContact: String,
     val montant: Long,
@@ -19,7 +19,7 @@ data class DemandeLocale(
     val petitMontantConfirme: Boolean,
     val erreur: String = "",     // refus définitif de la caisse (ne repart plus sans action du commercial)
 ) {
-    val libelleType: String get() = if (type == "achat") "Envoi UV" else "Retour"
+    val libelleType: String get() = libelle(type)
 
     fun pourApi(): JSONObject = JSONObject()
         .put("type", type)
@@ -33,6 +33,8 @@ data class DemandeLocale(
     fun versJson(): JSONObject = pourApi().put("cree_le_ms", creeLe).put("erreur", erreur)
 
     companion object {
+        fun libelle(type: String) = when (type) { "achat" -> "Envoi UV"; "versement" -> "Versement"; else -> "Retour" }
+
         fun nouvelle(type: String, pdv: String, nom: String, montant: Long, petitConfirme: Boolean) =
             DemandeLocale(UUID.randomUUID().toString(), type, pdv, nom, montant, System.currentTimeMillis(), petitConfirme)
 

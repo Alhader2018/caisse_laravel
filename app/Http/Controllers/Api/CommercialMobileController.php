@@ -172,15 +172,15 @@ class CommercialMobileController extends Controller
             'nom_contact' => mb_substr(trim((string) self::nettoyer((string) $request->input('nom_contact', ''))), 0, 120),
         ]);
         $v = Validator::make($request->all(), [
-            'type' => ['required', 'in:achat,retrait'],
-            'pdv_numero' => ['required', 'regex:/^[5-9]\d{7}$/'],
+            'type' => ['required', 'in:achat,retrait,versement'],
+            'pdv_numero' => ['exclude_if:type,versement', 'required', 'regex:/^[5-9]\d{7}$/'],
             'montant' => ['required', 'integer', 'min:100', 'max:100000000'],
             'nom_contact' => ['nullable', 'string', 'max:120'],
             'client_id' => ['required', 'string', 'max:64', 'regex:/^[A-Za-z0-9-]+$/'],
             'cree_le' => ['nullable', 'date'],
             'petit_montant_confirme' => ['nullable', 'boolean'],
         ], [
-            'type.*' => 'Choisissez « Envoi UV » ou « Retour ».',
+            'type.*' => 'Choisissez « Envoi UV », « Retour » ou « Versement ».',
             'pdv_numero.*' => 'Numéro du PDV invalide : 8 chiffres commençant par 5, 6, 7, 8 ou 9.',
             'montant.required' => 'Indiquez le montant.',
             'montant.integer' => 'Le montant doit être un nombre entier de francs.',
@@ -226,8 +226,8 @@ class CommercialMobileController extends Controller
                     'journee' => $journee,
                     'heure' => $quand->format('H:i'),
                     'type' => $d['type'],
-                    'pdv_numero' => $d['pdv_numero'],
-                    'nom_contact' => $d['nom_contact'] ?? '',
+                    'pdv_numero' => $d['type'] === 'versement' ? '' : $d['pdv_numero'], // versement : espèces remises à la tête de pont, sans PDV
+                    'nom_contact' => $d['type'] === 'versement' ? '' : ($d['nom_contact'] ?? ''),
                     'montant' => (int) $d['montant'],
                     'reference' => Demande::prochaineReference($acces->tete_de_pont_id, $journee, $d['type']),
                     'client_id' => $d['client_id'],
@@ -243,7 +243,7 @@ class CommercialMobileController extends Controller
 
         $c = $acces->commercial;
         AuditLog::record(null, 'demande.creer', 'demande', $demande->id,
-            "Demande {$demande->reference} de {$c?->nom} (application mobile) : " . Demande::TYPES[$demande->type] . ' de ' . number_format($demande->montant, 0, ',', ' ') . " F pour le PDV {$demande->pdv_numero}",
+            "Demande {$demande->reference} de {$c?->nom} (application mobile) : " . Demande::TYPES[$demande->type] . ' de ' . number_format($demande->montant, 0, ',', ' ') . ' F' . ($demande->pdv_numero !== '' ? " pour le PDV {$demande->pdv_numero}" : ''),
             ['acces_mobile_id' => $acces->id], $acces->tete_de_pont_id);
 
         // SMS à la tête de pont après la réponse : le commercial n'attend pas l'API Orange
