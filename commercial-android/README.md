@@ -86,14 +86,19 @@ les téléphones voient la nouvelle version dans le menu *Mise à jour*.
 
 Signature : clé propre à SYDRACI, `C:\Users\MAI\Documents\MesProjets\cles-android\sydraci-commercial.jks`,
 mots de passe dans `sydraci-keystore.properties` (même dossier, **hors du dépôt git** ; variable
-`SYDRACI_KEYSTORE_PROPERTIES` pour un autre chemin). L'APK 1.0 publié dans la caisse est signé avec cette clé :
-**sauvegardez ces deux fichiers**, sans eux aucune mise à jour ne pourra s'installer par-dessus l'application.
-Empreinte SHA-256 du certificat : `F6:61:66:1A:A8:F0:23:82:08:84:72:FC:CF:91:2F:B6:1B:74:2A:57:F1:80:5A:30:E2:57:1E:67:72:A3:3A:77`.
+`SYDRACI_KEYSTORE_PROPERTIES` pour un autre chemin), copie de sauvegarde dans Google Drive
+(dossier « Clés Android SYDRACI (ne pas partager) »). **Sans ces deux fichiers, aucune mise à jour ne peut s'installer
+par-dessus l'application.**
+Empreinte SHA-256 du certificat (depuis la 1.5.0) : `97:C1:03:29:9A:06:10:F0:3F:96:29:1C:8E:58:E0:88:09:5D:58:FA:C8:3E:37:EB:39:AD:A8:54:12:68:40:57`.
+
+> La clé des versions 1.0 à 1.4.0 (empreinte `F6:61:66:1A…:3A:77`) a été perdue. Passage à la 1.5.0 :
+> chaque commercial désinstalle l'ancienne application, installe la 1.5.0, puis refait l'activation par SMS
+> (envoyer d'abord les demandes en attente). Les versions suivantes s'installent par le menu *Mise à jour*.
+
 À chaque version, augmenter `versionCode` / `versionName` dans `app/build.gradle.kts`.
 
-L'APK est publié dans `public/telechargements/SydraciCommercial.apk` (version 1.0 incluse dans le dépôt) :
-le lien « télécharger l'application » apparaît dans *Paramètres › App commerciaux*. Pour une nouvelle version,
-remplacer ce fichier par `app/build/outputs/apk/release/app-release.apk`.
+L'APK est publié dans `public/telechargements/SydraciCommercial.apk` (avec `SydraciCommercial.json`, par la tâche
+`publierCaisse`) : le lien « télécharger l'application » apparaît dans *Paramètres › App commerciaux*.
 
 ## Mise en service d'un commercial
 
