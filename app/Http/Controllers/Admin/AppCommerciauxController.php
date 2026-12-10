@@ -20,7 +20,8 @@ use Symfony\Component\HttpFoundation\BinaryFileResponse;
  * Paramètres › App commerciaux : accès des commerciaux à l'application mobile SYDRACI.
  * Admin (tête de pont choisie en haut) ou tête de pont (la sienne).
  *
- * Donner l'accès = choisir le commercial et le numéro de téléphone qui recevra le code d'activation par SMS.
+ * Un commercial a deux numéros : son numéro CI (compte distributeur) et son numéro privé, qui reçoit le code
+ * d'activation par SMS et sert à la connexion. Il peut être ajouté et modifié ici, ou choisi parmi ceux des Portefeuilles.
  * Le commercial installe l'application, tape ce numéro, reçoit un code à 6 chiffres puis choisit lui-même son code PIN.
  * Réinitialiser (PIN oublié, application bloquée, nouveau téléphone) : le commercial refait l'activation par SMS.
  */
@@ -57,7 +58,48 @@ class AppCommerciauxController extends Controller
         ]);
     }
 
-    /** Donner l'accès (ou changer le numéro d'un accès existant, ce qui oblige à refaire l'activation). */
+    /** Nouveau commercial saisi à la main (nom, numéro CI, numéro privé) : il reçoit aussitôt l'accès à l'application. */
+    public function ajouter(Request $request): RedirectResponse
+    {
+        $tdp = $this->tdp($request);
+        abort_unless($tdp, 404, 'Aucune tête de pont sélectionnée.');
+        $d = $this->valider($request);
+        if ($autre = Commercial::where('numero', $d['numero'])->first()) {
+            return back()->withInput()->with('error', "Le numéro CI {$d['numero']} est déjà celui de {$autre->nom} : choisissez-le dans « Commercial déjà enregistré ».");
+        }
+        if ($autre = Commercial::avecNumeroPrive($d['telephone'])) {
+            return back()->withInput()->with('error', "Le numéro privé {$d['telephone']} est déjà celui de {$autre->nom} : un numéro de connexion par commercial.");
+        }
+        $c = Commercial::create(['nom' => $d['nom'], 'numero' => $d['numero'], 'telephone' => $d['telephone'], 'actif' => true]);
+        $acces = AccesMobile::create(['commercial_id' => $c->id, 'tete_de_pont_id' => $tdp->id, 'telephone' => $d['telephone'], 'actif' => true]);
+        AuditLog::record($request->user(), 'commercial.save', 'commercial', $c->id, "Commercial {$c->nom} ajouté (CI {$c->numero}, privé {$d['telephone']})", [], $tdp->id);
+        AuditLog::record($request->user(), 'mobile.acces', 'acces_mobile', $acces->id, "Accès à l'application mobile donné à {$c->nom} (numéro privé {$d['telephone']}, {$tdp->label()})", [], $tdp->id);
+        return redirect()->route('admin.app-commerciaux')->with('success', $this->consigne($c->nom, $d['telephone'], 'ajouté.'));
+    }
+
+    /** Modifier un commercial (nom, numéro CI, numéro privé). Nouveau numéro privé = nouvelle activation par SMS. */
+    public function modifier(Request $request, AccesMobile $acces): RedirectResponse
+    {
+        $this->verifierAcces($request, $acces);
+        $c = $acces->commercial;
+        abort_unless($c, 404);
+        $d = $this->valider($request);
+        if ($autre = Commercial::where('numero', $d['numero'])->where('id', '!=', $c->id)->first()) {
+            return back()->with('error', "Le numéro CI {$d['numero']} est déjà celui de {$autre->nom}.");
+        }
+        if ($autre = Commercial::avecNumeroPrive($d['telephone'], $c->id)) {
+            return back()->with('error', "Le numéro privé {$d['telephone']} est déjà celui de {$autre->nom} : un numéro de connexion par commercial.");
+        }
+        $ancienPrive = $c->numeroPrive();
+        $c->fill(['nom' => $d['nom'], 'numero' => $d['numero'], 'telephone' => $d['telephone']])->save(); // l'accès suit (Commercial::booted)
+        $change = $ancienPrive !== $d['telephone'];
+        AuditLog::record($request->user(), 'commercial.save', 'commercial', $c->id, "Commercial {$c->nom} modifié (CI {$c->numero}, privé {$d['telephone']})" . ($change ? ' : nouvelle activation demandée' : ''), [], $acces->tete_de_pont_id);
+        return redirect()->route('admin.app-commerciaux')->with('success', $change
+            ? $this->consigne($c->nom, $d['telephone'], 'modifié : numéro privé changé, l\'ancien téléphone ne marche plus.')
+            : "Commercial {$c->nom} modifié.");
+    }
+
+    /** Donner l'accès à un commercial déjà enregistré (Portefeuilles), avec son numéro privé. */
     public function store(Request $request): RedirectResponse
     {
         $tdp = $this->tdp($request);
@@ -68,30 +110,47 @@ class AppCommerciauxController extends Controller
             'telephone' => ['required', 'regex:/^[5-9]\d{7}$/'],
         ], [
             'commercial_id.*' => 'Choisissez un commercial.',
-            'telephone.*' => 'Numéro de téléphone invalide : 8 chiffres commençant par 5, 6, 7, 8 ou 9.',
+            'telephone.*' => 'Numéro privé invalide : 8 chiffres commençant par 5, 6, 7, 8 ou 9.',
         ]);
 
         $existant = AccesMobile::with('teteDePont')->where('commercial_id', $data['commercial_id'])->first();
         if ($existant && $existant->tete_de_pont_id !== $tdp->id) {
             return back()->withInput()->with('error', "Ce commercial a déjà accès à l'application pour la tête de pont « {$existant->teteDePont?->nom} ». Retirez cet accès d'abord.");
         }
-        $autre = AccesMobile::with('commercial')->where('telephone', $data['telephone'])
-            ->when($existant, fn ($q) => $q->where('id', '!=', $existant->id))->first();
-        if ($autre) {
-            return back()->withInput()->with('error', "Le numéro {$data['telephone']} est déjà celui de {$autre->commercial?->nom} : un numéro par commercial.");
+        if ($autre = Commercial::avecNumeroPrive($data['telephone'], (int) $data['commercial_id'])) {
+            return back()->withInput()->with('error', "Le numéro {$data['telephone']} est déjà celui de {$autre->nom} : un numéro par commercial.");
         }
 
-        $acces = $existant ?? new AccesMobile(['commercial_id' => $data['commercial_id'], 'tete_de_pont_id' => $tdp->id]);
-        $change = !$existant || $existant->telephone !== $data['telephone'];
-        $acces->fill(['telephone' => $data['telephone'], 'actif' => true])->save();
-        if ($change && $existant) {
-            $acces->reinitialiser(); // nouveau numéro : l'ancien téléphone ne marche plus
-        }
-        $acces->loadMissing('commercial');
-        $nom = $acces->commercial?->nom;
-        AuditLog::record($request->user(), 'mobile.acces', 'acces_mobile', $acces->id, "Accès à l'application mobile donné à {$nom} (numéro {$data['telephone']}, {$tdp->label()})", [], $tdp->id);
-        return redirect()->route('admin.app-commerciaux')->with('success',
-            "Accès donné à {$nom}. Il installe l'application, tape son numéro " . trim(chunk_split($data['telephone'], 2, ' ')) . ', reçoit un code par SMS et choisit son code PIN.');
+        $acces = $existant ?? AccesMobile::create(['commercial_id' => $data['commercial_id'], 'tete_de_pont_id' => $tdp->id, 'telephone' => $data['telephone'], 'actif' => true]);
+        $acces->forceFill(['actif' => true])->save();
+        $c = Commercial::findOrFail($data['commercial_id']);
+        $c->fill(['telephone' => $data['telephone']])->save(); // numéro changé : l'accès suit et l'activation est à refaire
+        AuditLog::record($request->user(), 'mobile.acces', 'acces_mobile', $acces->id, "Accès à l'application mobile donné à {$c->nom} (numéro privé {$data['telephone']}, {$tdp->label()})", [], $tdp->id);
+        return redirect()->route('admin.app-commerciaux')->with('success', $this->consigne($c->nom, $data['telephone'], 'a l\'accès.'));
+    }
+
+    private function valider(Request $request): array
+    {
+        $request->merge([
+            'numero' => CommercialMobileController::numero8((string) $request->input('numero', '')),
+            'telephone' => CommercialMobileController::numero8((string) $request->input('telephone', '')),
+            'nom' => trim((string) $request->input('nom', '')),
+        ]);
+        return $request->validate([
+            'nom' => ['required', 'string', 'max:160'],
+            'numero' => ['required', 'regex:/^[5-9]\d{7}$/'],
+            'telephone' => ['required', 'regex:/^[5-9]\d{7}$/'],
+        ], [
+            'nom.*' => 'Indiquez le nom du commercial.',
+            'numero.*' => 'Numéro CI invalide : 8 chiffres commençant par 5, 6, 7, 8 ou 9.',
+            'telephone.*' => 'Numéro privé invalide : 8 chiffres commençant par 5, 6, 7, 8 ou 9.',
+        ]);
+    }
+
+    private function consigne(string $nom, string $prive, string $quoi): string
+    {
+        return "Commercial {$nom} {$quoi} Il installe l'application, tape son numéro privé " . trim(chunk_split($prive, 2, ' '))
+            . ', reçoit un code par SMS et choisit son code PIN.';
     }
 
     /** PIN oublié, application bloquée après 3 codes faux, téléphone perdu ou changé : nouvelle activation par SMS. */

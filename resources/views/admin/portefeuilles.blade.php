@@ -19,8 +19,8 @@
             @if ($editing)<input type="hidden" name="id" value="{{ $editing->id }}">@endif
             <div class="field"><label for="cNom">Nom et prénom</label><input id="cNom" name="nom" type="text" maxlength="160" required placeholder="Ex. Moussa Traoré" value="{{ old('nom', $editing?->nom) }}"></div>
             <div class="form-grid-2">
-                <div class="field"><label for="cNum">N° distributeur (8 chiffres)</label><input id="cNum" name="numero" type="text" inputmode="numeric" maxlength="11" placeholder="Facultatif" value="{{ old('numero', $editing?->numero ? fpdv($editing->numero) : '') }}"></div>
-                <div class="field"><label for="cTel">Téléphone</label><input id="cTel" name="telephone" type="text" maxlength="40" placeholder="Facultatif" value="{{ old('telephone', $editing?->telephone) }}"></div>
+                <div class="field"><label for="cNum">Numéro CI (8 chiffres)</label><input id="cNum" name="numero" type="text" inputmode="numeric" maxlength="11" placeholder="Facultatif" value="{{ old('numero', $editing?->numero ? fpdv($editing->numero) : '') }}"></div>
+                <div class="field"><label for="cTel">Numéro privé (connexion à l’application)</label><input id="cTel" name="telephone" type="text" inputmode="tel" maxlength="40" placeholder="Facultatif" value="{{ old('telephone', $editing?->telephone) }}"></div>
             </div>
             <label class="checkbox-row" style="margin-top:8px"><input type="hidden" name="actif" value="0"><input type="checkbox" name="actif" value="1" @checked(old('actif', $editing?->actif ?? true))> Commercial actif</label>
             <div class="form-actions">

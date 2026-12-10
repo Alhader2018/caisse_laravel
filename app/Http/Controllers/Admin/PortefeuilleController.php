@@ -74,8 +74,12 @@ class PortefeuilleController extends Controller
             'telephone' => trim((string) ($data['telephone'] ?? '')),
             'actif'     => $request->boolean('actif', true),
         ];
+        $prive = (new Commercial(['telephone' => $values['telephone']]))->numeroPrive();
+        if ($autre = Commercial::avecNumeroPrive($prive, !empty($data['id']) ? (int) $data['id'] : null)) {
+            return back()->withInput()->with('error', "Le numéro privé {$prive} est déjà celui de {$autre->nom} : il sert à la connexion à l'application, un numéro par commercial.");
+        }
         $c = !empty($data['id']) ? Commercial::findOrFail((int) $data['id']) : new Commercial();
-        $c->fill($values)->save();
+        $c->fill($values)->save(); // numéro privé changé : l'accès à l'application suit (Commercial::booted)
 
         AuditLog::record($request->user(), 'commercial.save', 'commercial', $c->id, "Commercial {$c->label()}" . ($c->actif ? '' : ' (désactivé)'));
         return redirect()->route('admin.portefeuilles', ['ouvert' => $c->id])->with('success', "Commercial « {$c->nom} » enregistré.");

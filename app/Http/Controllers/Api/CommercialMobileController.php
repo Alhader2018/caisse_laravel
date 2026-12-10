@@ -44,7 +44,7 @@ class CommercialMobileController extends Controller
         }
         $acces = AccesMobile::parTelephone($numero);
         if (!$acces || !$this->actif($acces)) {
-            return $this->erreur('Ce numéro n’a pas accès à l’application : demandez-le à votre tête de pont.', 404);
+            return $this->erreur('Ce numéro privé n’a pas accès à l’application : vérifiez-le ou demandez l’accès à votre tête de pont.', 404);
         }
         if ($acces->estBloque()) {
             return $this->erreur(self::BLOQUE, 423);
@@ -75,7 +75,7 @@ class CommercialMobileController extends Controller
         $pin = (string) $request->input('pin', '');
         $acces = preg_match('/^[5-9]\d{7}$/', $numero) ? AccesMobile::parTelephone($numero) : null;
         if (!$acces || !$this->actif($acces)) {
-            return $this->erreur('Ce numéro n’a pas accès à l’application : demandez-le à votre tête de pont.', 404);
+            return $this->erreur('Ce numéro privé n’a pas accès à l’application : vérifiez-le ou demandez l’accès à votre tête de pont.', 404);
         }
         if ($acces->estBloque()) {
             return $this->erreur(self::BLOQUE, 423);

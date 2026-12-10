@@ -380,6 +380,53 @@ class AppCommercialTest extends TestCase
         $this->assertSame(0, AccesMobile::count());
     }
 
+    public function test_ajouter_et_modifier_un_commercial_avec_numero_ci_et_numero_prive(): void
+    {
+        // Ajout manuel : numéro CI et numéro privé ; la connexion se fait avec le numéro privé
+        $this->actingAs($this->tdp)->post(route('admin.app-commerciaux.ajouter'), ['nom' => 'Moussa Traoré', 'numero' => '91 99 10 38', 'telephone' => '+223 76 12 34 56'])
+            ->assertRedirect(route('admin.app-commerciaux'))->assertSessionHas('success');
+        $c = Commercial::where('nom', 'Moussa Traoré')->firstOrFail();
+        $this->assertSame(['91991038', '76123456'], [$c->numero, $c->numeroPrive()]);
+        $acces = AccesMobile::where('commercial_id', $c->id)->firstOrFail();
+        $this->assertSame(['76123456', $this->t1->id], [$acces->telephone, $acces->tete_de_pont_id]);
+        $this->actingAs($this->tdp)->get(route('admin.app-commerciaux'))->assertSee('Moussa Traoré')->assertSee('91 99 10 38')->assertSee('76 12 34 56');
+
+        $this->capturerSms();
+        $this->postJson('/api/commercial/activation', ['telephone' => '91991038'])->assertNotFound(); // pas avec le numéro CI
+        $this->relacherSms();
+        $jeton = $this->activer('76123456')->assertOk()->assertJsonPath('commercial.numero', '91991038')->json('jeton');
+
+        // Doublons refusés : numéro CI ou numéro privé d'un autre commercial
+        $this->actingAs($this->tdp)->post(route('admin.app-commerciaux.ajouter'), ['nom' => 'Autre', 'numero' => '91991038', 'telephone' => '65000001'])->assertSessionHas('error');
+        $this->actingAs($this->tdp)->post(route('admin.app-commerciaux.ajouter'), ['nom' => 'Autre', 'numero' => '65000002', 'telephone' => '76123456'])->assertSessionHas('error');
+        $this->actingAs($this->tdp)->post(route('admin.app-commerciaux.ajouter'), ['nom' => '', 'numero' => '123', 'telephone' => ''])->assertSessionHasErrors(['nom', 'numero', 'telephone']);
+
+        // Modifier le nom et le numéro CI : le téléphone reste activé
+        $this->actingAs($this->tdp)->put(route('admin.app-commerciaux.modifier', $acces), ['nom' => 'Moussa Traoré Fils', 'numero' => '91991039', 'telephone' => '76123456'])
+            ->assertRedirect()->assertSessionHas('success', 'Commercial Moussa Traoré Fils modifié.');
+        $this->assertSame('91991039', $c->fresh()->numero);
+        $this->connexion($jeton, '2580')->assertOk();
+
+        // Nouveau numéro privé : l'ancien téléphone est coupé, activation avec le nouveau numéro
+        $this->actingAs($this->tdp)->put(route('admin.app-commerciaux.modifier', $acces), ['nom' => 'Moussa Traoré Fils', 'numero' => '91991039', 'telephone' => '66554433'])->assertRedirect();
+        $this->assertSame('66554433', $acces->fresh()->telephone);
+        $this->connexion($jeton, '2580')->assertStatus(401);
+        $this->activer('66554433')->assertOk();
+
+        // Une autre tête de pont ne peut pas le modifier
+        $this->actingAs($this->tdp2)->put(route('admin.app-commerciaux.modifier', $acces), ['nom' => 'X', 'numero' => '91991039', 'telephone' => '66554433'])->assertNotFound();
+    }
+
+    public function test_numero_prive_modifie_dans_les_portefeuilles_suit_l_acces(): void
+    {
+        [$acces, $jeton] = $this->donnerAcces($this->badji);
+        $admin = User::factory()->create(['username' => 'admin', 'role' => 'admin']);
+        $this->actingAs($admin)->post(route('admin.portefeuilles.commercial'), ['id' => $this->badji->id, 'nom' => 'Badji', 'numero' => '91968466', 'telephone' => '70 11 22 33'])->assertRedirect();
+        $this->assertSame('70112233', $acces->fresh()->telephone);
+        $this->connexion($jeton, '2580')->assertStatus(401); // nouvelle activation avec le nouveau numéro privé
+        $this->actingAs($admin)->post(route('admin.portefeuilles.commercial'), ['id' => $this->djibo->id, 'nom' => 'Djibo', 'numero' => '91969920', 'telephone' => '70112233'])->assertSessionHas('error');
+    }
+
     public function test_un_commercial_rattache_a_une_seule_tete_de_pont(): void
     {
         $this->donnerAcces($this->badji);

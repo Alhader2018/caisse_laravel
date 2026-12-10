@@ -9,7 +9,7 @@ Application des commerciaux (CI) : demandes d'**Achat UV** et de **Retrait** pou
 
 ## Parcours (version 1.3, design identique à la maquette)
 
-1. **Activation (première ouverture)** : le commercial tape **son numéro de téléphone** (celui enregistré par la tête de pont),
+1. **Activation (première ouverture)** : le commercial tape **son numéro privé** (pas son numéro CI ; enregistré par la tête de pont),
    reçoit un **code à 6 chiffres par SMS** (API Orange, valable 10 min, 3 essais), puis **choisit son code PIN** (tapé deux fois).
    Plus aucun fichier de configuration : l'adresse de la caisse est fixée dans l'application (`https://caisse.sydraci.ml`).
 2. **Code PIN à 4 chiffres** : logo, nom, clavier. Session de 12 h ; PIN redemandé à chaque ouverture et après

@@ -121,7 +121,7 @@ class MainActivity : Activity() {
         ecran = Ecran.NUMERO
         clavier(
             titre = "Bienvenue sur SYDRACI",
-            consigne = "Tapez votre numéro de téléphone : vous allez recevoir un code par SMS.",
+            consigne = "Tapez votre numéro privé (pas le numéro CI) : vous allez recevoir un code par SMS.",
             longueur = 8, visible = true, message = message,
             depart = actTelephone.ifEmpty { reglages.telephone },
             validation = "Recevoir le code par SMS",
