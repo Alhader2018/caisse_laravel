@@ -21,8 +21,13 @@ android {
         applicationId = "ml.mconsulting.sydraci"
         minSdk = 23
         targetSdk = 34
-        versionCode = 7
-        versionName = "1.4.0"
+        versionCode = 8
+        versionName = "1.5.0"
+    }
+
+    // BuildConfig.VERSION_CODE / VERSION_NAME : comparés à la version publiée dans la caisse (menu « Mise à jour »)
+    buildFeatures {
+        buildConfig = true
     }
 
     signingConfigs {
@@ -51,6 +56,26 @@ android {
     }
 }
 
-// Aucune dépendance : uniquement le SDK Android (org.json, HttpURLConnection, JobScheduler…).
+// Aucune dépendance : uniquement le SDK Android (org.json, HttpURLConnection, JobScheduler, PackageInstaller…).
 dependencies {
+}
+
+// ./gradlew publierCaisse : compile l'APK signé et le publie dans la caisse avec son numéro de version.
+// Les téléphones le voient dans le menu « Mise à jour » (GET /api/commercial/version) après le déploiement de la caisse.
+// Notes de version facultatives : ./gradlew publierCaisse -Pnotes="Menu latéral, reporting Orange"
+tasks.register("publierCaisse") {
+    dependsOn("assembleRelease")
+    doLast {
+        val apk = layout.buildDirectory.file("outputs/apk/release/app-release.apk").get().asFile
+        check(apk.exists()) { "APK signé introuvable ($apk) : vérifiez la clé de signature SYDRACI." }
+        val dossier = rootProject.file("../public/telechargements")
+        apk.copyTo(File(dossier, "SydraciCommercial.apk"), overwrite = true)
+        val notes = (project.findProperty("notes") as String? ?: "").replace("\\", "\\\\").replace("\"", "\\\"")
+        File(dossier, "SydraciCommercial.json").writeText(
+            "{\n    \"version_code\": ${android.defaultConfig.versionCode},\n" +
+                "    \"version_name\": \"${android.defaultConfig.versionName}\",\n" +
+                "    \"notes\": \"$notes\"\n}\n"
+        )
+        println("Publié : version ${android.defaultConfig.versionName} (${android.defaultConfig.versionCode}) dans $dossier")
+    }
 }

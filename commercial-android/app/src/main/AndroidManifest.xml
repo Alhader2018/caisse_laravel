@@ -7,6 +7,8 @@
     <uses-permission android:name="android.permission.READ_CONTACTS" />
     <!-- La file des demandes hors connexion repart après un redémarrage du téléphone -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Menu « Mise à jour » : installe la nouvelle version téléchargée depuis la caisse (le commercial confirme) -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- HTTPS uniquement : le jeton et le code PIN ne circulent jamais en clair -->
     <application

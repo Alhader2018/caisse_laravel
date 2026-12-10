@@ -8,6 +8,7 @@ use App\Models\AuditLog;
 use App\Models\Demande;
 use App\Models\Pdv;
 use App\Services\CaisseService;
+use App\Services\ControleOperateurService;
 use App\Services\DemandeSmsService;
 use App\Services\OrangeSmsClient;
 use App\Support\Caisse;
@@ -27,6 +28,8 @@ use Illuminate\Support\Facades\Validator;
  *  GET  /api/commercial/moi         Bearer <session>                     → même profil (portefeuille à jour)
  *  POST /api/commercial/demandes    Bearer <session>, {type, pdv_numero, montant, nom_contact?, client_id, cree_le?, petit_montant_confirme?}
  *  GET  /api/commercial/demandes    Bearer <session>, ?date=AAAA-MM-JJ   → demandes du commercial ce jour-là (statuts à jour)
+ *  GET  /api/commercial/reporting   Bearer <session>, ?du=&au=           → totaux de la période et contrôle avec le relevé Orange
+ *  GET  /api/commercial/version     aucune                               → dernière version publiée de l'application (mise à jour)
  *  POST /api/commercial/deconnexion Bearer <session>
  *
  * Toutes les réponses sont en JSON {ok: bool, ...} ; les messages d'erreur sont en français, affichables tels quels.
@@ -159,6 +162,96 @@ class CommercialMobileController extends Controller
         $liste = Demande::where('commercial_id', $acces->commercial_id)->where('journee', $date)
             ->orderByDesc('heure')->orderByDesc('id')->get();
         return response()->json(['ok' => true, 'date' => $date, 'demandes' => $liste->map->pourApi()->values()]);
+    }
+
+    /**
+     * Reporting Orange du commercial : ses demandes d'une période (31 jours au plus) et leur contrôle
+     * avec le relevé de l'opérateur importé par l'administrateur (conforme, écart, absente, pas encore contrôlée).
+     */
+    public function reporting(Request $request): JsonResponse
+    {
+        $acces = $this->session($request);
+        if (!$acces) {
+            return $this->sessionExpiree();
+        }
+        $au = (string) $request->query('au', CaisseService::today());
+        $du = (string) $request->query('du', substr($au, 0, 8) . '01');
+        foreach ([$du, $au] as $date) {
+            if (!preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $date, $m) || !checkdate((int) $m[2], (int) $m[3], (int) $m[1])) {
+                return $this->erreur('Date invalide.', 422);
+            }
+        }
+        if ($du > $au) {
+            return $this->erreur('La date de début est après la date de fin.', 422);
+        }
+        if (Carbon::parse($du)->diffInDays(Carbon::parse($au)) > 30) {
+            return $this->erreur('Période trop longue : 31 jours au plus.', 422);
+        }
+
+        $liste = Demande::where('commercial_id', $acces->commercial_id)->whereBetween('journee', [$du, $au])
+            ->orderBy('journee')->orderBy('heure')->orderBy('id')->get();
+        $retenues = $liste->where('statut', '!=', 'rejetee');
+
+        $types = [];
+        foreach (array_keys(Demande::TYPES) as $type) {
+            $t = $liste->where('type', $type);
+            $types[$type] = [
+                'nombre' => $t->where('statut', '!=', 'rejetee')->count(),
+                'montant' => (int) $t->where('statut', '!=', 'rejetee')->sum('montant'),
+                'valide' => (int) $t->where('statut', 'validee')->sum('montant'),
+                'en_attente' => $t->where('statut', 'en_attente')->count(),
+                'rejetees' => $t->where('statut', 'rejetee')->count(),
+            ];
+        }
+
+        // Seuls les envois UV et les retours figurent au relevé de l'opérateur (le versement se fait en espèces)
+        $controlables = $retenues->whereIn('type', ['achat', 'retrait']);
+        $controle = ['conforme' => 0, 'ecart' => 0, 'absente' => 0, 'non_controle' => 0];
+        foreach ($controlables as $d) {
+            $controle[isset(ControleOperateurService::STATUTS[$d->controle_statut ?? '']) ? $d->controle_statut : 'non_controle']++;
+        }
+
+        $jours = $retenues->groupBy(fn (Demande $d) => $d->journee->format('Y-m-d'))->map(fn ($j, $date) => [
+            'date' => $date,
+            'achat' => (int) $j->where('type', 'achat')->sum('montant'),
+            'retrait' => (int) $j->where('type', 'retrait')->sum('montant'),
+            'versement' => (int) $j->where('type', 'versement')->sum('montant'),
+            'conformes' => $j->where('controle_statut', 'conforme')->count(),
+            'anomalies' => $j->whereIn('controle_statut', ['ecart', 'absente'])->count(),
+            'non_controlees' => $j->whereIn('type', ['achat', 'retrait'])->whereNull('controle_statut')->count(),
+        ])->sortByDesc('date')->values();
+
+        return response()->json([
+            'ok' => true, 'du' => $du, 'au' => $au,
+            'types' => $types,
+            'controle' => $controle,
+            'anomalies' => $controlables->whereIn('controle_statut', ['ecart', 'absente'])->values()->map->pourApi(),
+            'jours' => $jours,
+        ]);
+    }
+
+    /**
+     * Dernière version de l'application publiée dans la caisse (menu « Mise à jour » de l'application).
+     * Numéro lu dans SydraciCommercial.json, écrit avec l'APK par la tâche Gradle « publierCaisse » ;
+     * l'empreinte SHA-256 permet au téléphone de vérifier le fichier téléchargé avant de l'installer.
+     */
+    public function version(): JsonResponse
+    {
+        $apk = public_path('telechargements/SydraciCommercial.apk');
+        $info = public_path('telechargements/SydraciCommercial.json');
+        $json = is_file($info) ? json_decode((string) file_get_contents($info), true) : null;
+        if (!is_file($apk) || !is_array($json) || !isset($json['version_code'], $json['version_name'])) {
+            return $this->erreur('Aucune version de l’application n’est publiée dans la caisse pour le moment.', 404);
+        }
+        return response()->json([
+            'ok' => true,
+            'version_code' => (int) $json['version_code'],
+            'version_name' => (string) $json['version_name'],
+            'notes' => (string) ($json['notes'] ?? ''),
+            'taille' => filesize($apk),
+            'sha256' => hash_file('sha256', $apk),
+            'url' => route('app-sydraci'),
+        ])->header('Cache-Control', 'no-cache');
     }
 
     public function store(Request $request, DemandeSmsService $sms): JsonResponse

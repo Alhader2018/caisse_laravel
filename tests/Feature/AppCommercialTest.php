@@ -555,4 +555,63 @@ class AppCommercialTest extends TestCase
         $this->actingAs($this->tdp)->get(route('admin.app-commerciaux'))->assertOk()
             ->assertSee('Télécharger l\'application (APK)', false)->assertSee(route('app-sydraci'));
     }
+
+    public function test_version_publiee_pour_la_mise_a_jour_de_l_application(): void
+    {
+        $apk = public_path('telechargements/SydraciCommercial.apk');
+        $info = json_decode((string) file_get_contents(public_path('telechargements/SydraciCommercial.json')), true);
+
+        // Sans session : une application ancienne ou bloquée peut toujours se mettre à jour
+        $this->getJson('/api/commercial/version')->assertOk()
+            ->assertJson([
+                'ok' => true,
+                'version_code' => $info['version_code'],
+                'version_name' => $info['version_name'],
+                'taille' => filesize($apk),
+                'sha256' => hash_file('sha256', $apk),
+                'url' => route('app-sydraci'),
+            ]);
+    }
+
+    public function test_reporting_orange_du_commercial_sur_une_periode(): void
+    {
+        $session = $this->ouvrirSession($this->badji);
+        $auth = ['Authorization' => 'Bearer ' . $session];
+
+        Carbon::setTestNow('2026-12-08 09:00:00');
+        $this->demande($session, ['type' => 'achat', 'montant' => 2000000])->assertCreated();
+        $this->demande($session, ['type' => 'retrait', 'montant' => 500000])->assertCreated();
+        Carbon::setTestNow('2026-12-09 10:15:00');
+        $this->demande($session, ['type' => 'achat', 'montant' => 1000000])->assertCreated();
+        $this->demande($session, ['type' => 'versement', 'montant' => 300000])->assertCreated();
+        $this->demande($session, ['type' => 'achat', 'montant' => 700000])->assertCreated();
+
+        // Contrôle avec le relevé Orange (importé par l'administrateur) : conforme, écart, absente ; une rejetée
+        $d = Demande::orderBy('id')->get();
+        $d[0]->forceFill(['statut' => 'validee', 'controle_statut' => 'conforme', 'montant_operateur' => 2000000])->save();
+        $d[1]->forceFill(['statut' => 'validee', 'controle_statut' => 'ecart', 'montant_operateur' => 50000])->save();
+        $d[2]->forceFill(['controle_statut' => 'absente'])->save();
+        $d[4]->forceFill(['statut' => 'rejetee', 'motif_rejet' => 'Doublon'])->save();
+        // Demande d'un autre commercial : jamais visible
+        $autre = $this->ouvrirSession($this->djibo);
+        $this->demande($autre, ['pdv_numero' => '90966439'])->assertCreated();
+
+        $r = $this->getJson('/api/commercial/reporting?du=2026-12-01&au=2026-12-09', $auth)->assertOk()->json();
+        $this->assertSame(['nombre' => 2, 'montant' => 3000000, 'valide' => 2000000, 'en_attente' => 1, 'rejetees' => 1], $r['types']['achat']);
+        $this->assertSame(500000, $r['types']['retrait']['montant']);
+        $this->assertSame(300000, $r['types']['versement']['montant']);
+        $this->assertSame(['conforme' => 1, 'ecart' => 1, 'absente' => 1, 'non_controle' => 0], $r['controle']);
+        $this->assertSame(['ecart', 'absente'], array_column($r['anomalies'], 'controle_statut'));
+        $this->assertSame(50000, $r['anomalies'][0]['montant_operateur']);
+        $this->assertSame('Écart de montant', $r['anomalies'][0]['controle_libelle']);
+        $this->assertSame(['2026-12-09', '2026-12-08'], array_column($r['jours'], 'date'));
+        $this->assertSame(1, $r['jours'][0]['anomalies']);
+
+        // Par défaut : du 1er du mois à aujourd'hui ; contrôles de dates
+        $this->getJson('/api/commercial/reporting', $auth)->assertOk()->assertJson(['du' => '2026-12-01', 'au' => '2026-12-09']);
+        $this->getJson('/api/commercial/reporting?du=2026-12-09&au=2026-12-01', $auth)->assertStatus(422);
+        $this->getJson('/api/commercial/reporting?du=2026-10-01&au=2026-12-09', $auth)->assertStatus(422)->assertJson(['error' => 'Période trop longue : 31 jours au plus.']);
+        $this->getJson('/api/commercial/reporting?du=2026-02-30', $auth)->assertStatus(422);
+        $this->getJson('/api/commercial/reporting')->assertStatus(401);
+    }
 }

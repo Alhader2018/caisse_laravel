@@ -52,6 +52,12 @@ object Api {
 
     fun envoyerDemande(r: Reglages, d: DemandeLocale): Reponse = appel(r, "POST", "/demandes", r.session, d.pourApi())
 
+    /** Reporting Orange : totaux de la période et contrôle des demandes avec le relevé de l'opérateur. */
+    fun reporting(r: Reglages, du: String, au: String): Reponse = appel(r, "GET", "/reporting?du=$du&au=$au", r.session, null)
+
+    /** Dernière version publiée dans la caisse (sans session). */
+    fun version(r: Reglages): Reponse = appel(r, "GET", "/version", null, null)
+
     /** Applique le profil renvoyé par /connexion ou /moi (nom, tête de pont, portefeuille à jour). */
     fun appliquerProfil(r: Reglages, json: JSONObject) {
         json.optJSONObject("commercial")?.let { c ->
@@ -76,7 +82,7 @@ object Api {
                 instanceFollowRedirects = false
                 setRequestProperty("Accept", "application/json")
                 if (bearer != null) setRequestProperty("Authorization", "Bearer $bearer")
-                setRequestProperty("User-Agent", "SydraciCommercial/" + BuildConfigLite.VERSION)
+                setRequestProperty("User-Agent", "SydraciCommercial/" + BuildConfig.VERSION_NAME)
                 if (corps != null) {
                     doOutput = true
                     setRequestProperty("Content-Type", "application/json; charset=utf-8")
@@ -102,7 +108,3 @@ object Api {
     }
 }
 
-/** Version de l'application envoyée dans l'en-tête User-Agent (sans dépendre de BuildConfig). */
-object BuildConfigLite {
-    const val VERSION = "1.4.0"
-}

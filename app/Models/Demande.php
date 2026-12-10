@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\ControleOperateurService;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
@@ -113,6 +114,11 @@ class Demande extends Model
             'statut_libelle' => self::STATUTS[$this->statut]['label'] ?? $this->statut,
             'motif_rejet' => $this->motif_rejet,
             'sms_statut' => $this->sms_statut,
+            // Contrôle avec le relevé Orange : null tant que l'administrateur n'a pas importé le relevé de la journée
+            'controle_statut' => $this->controle_statut,
+            'controle_libelle' => $this->controle_statut
+                ? (ControleOperateurService::STATUTS[$this->controle_statut]['label'] ?? $this->controle_statut) : null,
+            'montant_operateur' => $this->montant_operateur,
         ];
     }
 }

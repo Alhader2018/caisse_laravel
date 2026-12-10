@@ -1,6 +1,7 @@
 package ml.mconsulting.sydraci
 
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
@@ -41,4 +42,32 @@ object Numeros {
     fun aujourdhui(): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
 
     fun heure(millis: Long): String = SimpleDateFormat("dd/MM HH:mm", Locale.FRANCE).format(Date(millis))
+
+    private fun iso(): SimpleDateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { isLenient = false }
+
+    /** « 2026-12-09 » décalé de [jours] (négatif = avant). */
+    fun decaler(jour: String, jours: Int): String {
+        val c = Calendar.getInstance()
+        c.time = try { iso().parse(jour) ?: Date() } catch (e: Exception) { Date() }
+        c.add(Calendar.DAY_OF_MONTH, jours)
+        return iso().format(c.time)
+    }
+
+    /** Premier jour du mois de [jour], décalé de [mois] mois : « 2026-12-09 », -1 → « 2026-11-01 ». */
+    fun debutMois(jour: String, mois: Int = 0): String {
+        val c = Calendar.getInstance()
+        c.time = try { iso().parse(jour) ?: Date() } catch (e: Exception) { Date() }
+        c.set(Calendar.DAY_OF_MONTH, 1)
+        c.add(Calendar.MONTH, mois)
+        return iso().format(c.time)
+    }
+
+    /** « 2026-12-09 » → « Aujourd'hui », « Hier » ou « mer. 09/12 ». */
+    fun libelleJour(jour: String): String = when (jour) {
+        aujourdhui() -> "Aujourd'hui"
+        decaler(aujourdhui(), -1) -> "Hier"
+        else -> try {
+            SimpleDateFormat("EEE dd/MM", Locale.FRANCE).format(iso().parse(jour) ?: Date())
+        } catch (e: Exception) { jour }
+    }
 }

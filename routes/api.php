@@ -25,5 +25,8 @@ Route::prefix('commercial')->name('api.commercial.')->group(function () {
         Route::post('/deconnexion', [CommercialMobileController::class, 'deconnexion'])->name('deconnexion');
         Route::get('/demandes', [CommercialMobileController::class, 'index'])->name('demandes.index');
         Route::post('/demandes', [CommercialMobileController::class, 'store'])->name('demandes.store');
+        Route::get('/reporting', [CommercialMobileController::class, 'reporting'])->name('reporting');
+        // Menu « Mise à jour » : sans session (une application ancienne ou bloquée doit pouvoir se mettre à jour)
+        Route::get('/version', [CommercialMobileController::class, 'version'])->name('version');
     });
 });

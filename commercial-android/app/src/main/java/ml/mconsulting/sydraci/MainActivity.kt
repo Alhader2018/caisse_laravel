@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
+import android.content.pm.PackageInstaller
 import android.graphics.Color
 import android.graphics.Typeface
 import android.net.Uri
@@ -54,7 +55,8 @@ import ml.mconsulting.sydraci.Charte.VERT
  */
 class MainActivity : Activity() {
 
-    private enum class Ecran { NUMERO, CODE_SMS, CHOIX_PIN, CONFIRMATION_PIN, PIN, ACCUEIL, FORMULAIRE, CONFIRMATION, RESULTAT, HISTORIQUE }
+    // Ordre important : tout ce qui suit ACCUEIL demande une session (verrouillage après 5 minutes)
+    private enum class Ecran { NUMERO, CODE_SMS, CHOIX_PIN, CONFIRMATION_PIN, PIN, ACCUEIL, FORMULAIRE, CONFIRMATION, RESULTAT, HISTORIQUE, REPORTING, PARAMETRES, MISE_A_JOUR }
 
     private lateinit var reglages: Reglages
     private var ecran = Ecran.NUMERO
@@ -102,13 +104,21 @@ class MainActivity : Activity() {
 
     @Deprecated("Navigation retour simple, sans AndroidX")
     override fun onBackPressed() {
+        if (menuOuvert) { fermerMenu(); return }
         when (ecran) {
-            Ecran.FORMULAIRE, Ecran.CONFIRMATION, Ecran.RESULTAT, Ecran.HISTORIQUE -> retour()
+            Ecran.FORMULAIRE, Ecran.CONFIRMATION, Ecran.RESULTAT, Ecran.HISTORIQUE,
+            Ecran.REPORTING, Ecran.PARAMETRES, Ecran.MISE_A_JOUR -> retour()
             Ecran.CODE_SMS -> afficherNumero()
             Ecran.CHOIX_PIN -> afficherCodeSms()
             Ecran.CONFIRMATION_PIN -> afficherChoixPin()
             else -> @Suppress("DEPRECATION") super.onBackPressed()
         }
+    }
+
+    /** Retour de l'installateur d'Android (menu « Mise à jour »). */
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        if (intent?.action == MiseAJour.ACTION_RESULTAT) resultatInstallation(intent)
     }
 
     private fun demarrer() {
@@ -433,7 +443,29 @@ class MainActivity : Activity() {
             setOnClickListener { afficherHistorique() }
         }
         contenu.addView(mesDemandes)
-        setContentView(racine)
+
+        // Nouvelle version publiée dans la caisse : bandeau vers le menu « Mise à jour » (vérifié une fois par ouverture)
+        val bandeauMaj = bandeau("", BLEU).apply {
+            visibility = View.GONE
+            (layoutParams as LinearLayout.LayoutParams).apply { topMargin = 0; bottomMargin = dp(16) }
+            setOnClickListener { afficherMiseAJour() }
+        }
+        contenu.addView(bandeauMaj, 0)
+        fun montrerMaj() {
+            val v = versionDispo ?: return
+            if (!v.plusRecente) return
+            bandeauMaj.text = "Nouvelle version ${v.nom} disponible : touchez pour mettre à jour"
+            bandeauMaj.visibility = View.VISIBLE
+        }
+        montrerMaj()
+        setContentView(avecMenu(racine))
+        if (!versionVerifiee) {
+            versionVerifiee = true
+            enFond({ Api.version(reglages) }) { rep ->
+                versionDispo = MiseAJour.Version.depuis(rep.json)
+                if (ecran == Ecran.ACCUEIL) montrerMaj()
+            }
+        }
 
         // Nombre de demandes du jour (caisse + file d'attente du téléphone)
         enFond({ Api.demandes(reglages, Numeros.aujourdhui()) }) { rep ->
@@ -694,13 +726,40 @@ class MainActivity : Activity() {
 
     // ------------------------------------------------------------------ Mes demandes du jour
 
-    private fun afficherHistorique() {
-        ecran = Ecran.HISTORIQUE
-        val (racine, contenu) = page("Mes demandes du jour")
-        contenu.setPadding(dp(18), dp(6), dp(18), dp(16))
-        val jourIso = Numeros.aujourdhui()
+    /** Jour affiché dans « Mes demandes » (flèches ‹ › pour les jours précédents). */
+    private var jourHistorique = ""
 
-        val locales = FileDemandes.toutes(this)
+    private fun afficherHistorique(jour: String = Numeros.aujourdhui()) {
+        ecran = Ecran.HISTORIQUE
+        jourHistorique = jour
+        val jourIso = jour
+        val aujourdhui = jourIso == Numeros.aujourdhui()
+        val (racine, contenu) = page("Mes demandes")
+        contenu.setPadding(dp(18), dp(6), dp(18), dp(16))
+
+        // Choix du jour : ‹ jour précédent · libellé · jour suivant ›
+        contenu.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(6), 0, dp(4))
+            fun fleche(t: String, actif: Boolean, description: String, action: () -> Unit) = TextView(this@MainActivity).apply {
+                text = t
+                textSize = 26f
+                gravity = Gravity.CENTER
+                setTextColor(if (actif) MARINE else DESACTIVE)
+                contentDescription = description
+                layoutParams = LinearLayout.LayoutParams(dp(52), dp(48))
+                if (actif) setOnClickListener { action() }
+            }
+            addView(fleche("‹", true, "Jour précédent") { afficherHistorique(Numeros.decaler(jourIso, -1)) })
+            addView(Charte.texte(this@MainActivity, Numeros.libelleJour(jourIso), 17f, TEXTE, true).apply {
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            addView(fleche("›", !aujourdhui, "Jour suivant") { afficherHistorique(Numeros.decaler(jourIso, 1)) })
+        })
+
+        val locales = if (aujourdhui) FileDemandes.toutes(this) else emptyList()
         if (locales.isNotEmpty()) {
             contenu.addView(etiquette("PAS ENCORE ARRIVÉES À LA CAISSE", 10))
             locales.forEach { d -> contenu.addView(carteLocale(d)) }
@@ -713,13 +772,13 @@ class MainActivity : Activity() {
         setContentView(racine)
 
         enFond({ Api.demandes(reglages, jourIso) }) { rep ->
-            if (ecran != Ecran.HISTORIQUE) return@enFond
+            if (ecran != Ecran.HISTORIQUE || jourHistorique != jourIso) return@enFond
             zone.removeAllViews()
             if (rep.sessionExpiree) { reglages.fermerSession(); afficherPin(rep.message); return@enFond }
             if (!rep.ok) { zone.addView(bandeau(rep.message, ROUGE)); return@enFond }
             val liste = rep.json?.optJSONArray("demandes")
             if (liste == null || liste.length() == 0) {
-                zone.addView(Charte.texte(this, "Aucune demande aujourd'hui.", 16f, GRIS).apply { gravity = Gravity.CENTER; setPadding(0, dp(30), 0, 0) })
+                zone.addView(Charte.texte(this, if (aujourdhui) "Aucune demande aujourd'hui." else "Aucune demande ce jour-là.", 16f, GRIS).apply { gravity = Gravity.CENTER; setPadding(0, dp(30), 0, 0) })
                 return@enFond
             }
             var achats = 0L
@@ -765,6 +824,18 @@ class MainActivity : Activity() {
             14f, GRIS).apply { setPadding(0, dp(4), 0, 0) })
         val motif = o.optString("motif_rejet").takeIf { it.isNotBlank() && it != "null" }
         if (statut == "rejetee" && motif != null) addView(Charte.texte(this@MainActivity, "Motif : $motif", 13f, ROUGE).apply { setPadding(0, dp(4), 0, 0) })
+        controleOrange(o)?.let { (texte, couleur) -> addView(Charte.texte(this@MainActivity, texte, 13f, couleur, true).apply { setPadding(0, dp(4), 0, 0) }) }
+    }
+
+    /** Résultat du contrôle avec le relevé Orange (null tant que le relevé du jour n'est pas importé). */
+    private fun controleOrange(o: JSONObject): Pair<String, Int>? {
+        val operateur = if (o.isNull("montant_operateur")) null else o.optLong("montant_operateur")
+        return when (o.optString("controle_statut")) {
+            "conforme" -> "Orange : conforme au relevé" to VERT
+            "ecart" -> ("Orange : écart, " + (operateur?.let { Numeros.montant(it) } ?: "?") + " au relevé") to ROUGE
+            "absente" -> "Orange : absente du relevé" to ROUGE
+            else -> null
+        }
     }
 
     private fun carteLocale(d: DemandeLocale): View = Charte.carte(this).apply {
@@ -782,7 +853,7 @@ class MainActivity : Activity() {
                 setOnClickListener {
                     AlertDialog.Builder(this@MainActivity)
                         .setMessage("Supprimer cette demande ? Elle n'est pas dans la caisse.")
-                        .setPositiveButton("Supprimer") { _, _ -> FileDemandes.retirer(this@MainActivity, d.clientId); afficherHistorique() }
+                        .setPositiveButton("Supprimer") { _, _ -> FileDemandes.retirer(this@MainActivity, d.clientId); afficherHistorique(jourHistorique) }
                         .setNegativeButton("Annuler", null)
                         .show()
                 }
@@ -804,9 +875,487 @@ class MainActivity : Activity() {
             if (res.bilan == Envoi.Bilan.SESSION && ecran != Ecran.PIN) afficherPin(res.message)
             else when (ecran) {
                 Ecran.ACCUEIL -> afficherAccueil()
-                Ecran.HISTORIQUE -> afficherHistorique()
+                Ecran.HISTORIQUE -> afficherHistorique(jourHistorique)
                 else -> {}
             }
+        }
+    }
+
+    // ------------------------------------------------------------------ Menu latéral
+
+    private var menuOuvert = false
+    private var voileMenu: View? = null
+    private var panneauMenu: View? = null
+
+    /** Ajoute le menu latéral (caché) par-dessus la page : voile sombre + panneau glissant depuis la gauche. */
+    private fun avecMenu(page: View): View {
+        val cadre = FrameLayout(this)
+        cadre.addView(page, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        val voile = View(this).apply {
+            setBackgroundColor(Color.parseColor("#99000000"))
+            visibility = View.GONE
+            contentDescription = "Fermer le menu"
+            setOnClickListener { fermerMenu() }
+        }
+        cadre.addView(voile, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        val largeur = minOf(dp(300), (resources.displayMetrics.widthPixels * 0.82f).toInt())
+        val panneau = panneauMenu(largeur).apply { visibility = View.GONE }
+        cadre.addView(panneau, FrameLayout.LayoutParams(largeur, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.START))
+        voileMenu = voile
+        panneauMenu = panneau
+        menuOuvert = false
+        return cadre
+    }
+
+    private fun panneauMenu(largeur: Int): View {
+        val p = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.WHITE)
+            isClickable = true // les touches ne traversent pas vers la page
+            elevation = dp(12).toFloat()
+        }
+        // En-tête marine : logo, nom du commercial, tête de pont
+        p.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(MARINE)
+            setPadding(dp(20), dp(28), dp(20), dp(20))
+            addView(FrameLayout(this@MainActivity).apply {
+                background = Charte.arrondi(this@MainActivity, Color.WHITE, 12)
+                setPadding(dp(10), dp(6), dp(10), dp(6))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                addView(logo(48))
+            })
+            addView(Charte.texte(this@MainActivity, reglages.commercial.ifBlank { "SYDRACI" }, 19f, Color.WHITE).apply {
+                typeface = Charte.TITRE
+                setPadding(0, dp(14), 0, 0)
+            })
+            val sous = listOfNotNull(
+                reglages.numero.takeIf { it.isNotBlank() }?.let { "CI " + Numeros.affiche(it) },
+                reglages.teteDePont.takeIf { it.isNotBlank() },
+            ).joinToString(" · ")
+            if (sous.isNotEmpty()) addView(Charte.texte(this@MainActivity, sous, 14f, BLEU_CLAIR))
+        })
+
+        val maj = versionDispo?.takeIf { it.plusRecente }
+        p.addView(elementMenu("📋", "Mes demandes", null) { afficherHistorique() })
+        p.addView(elementMenu("📊", "Reporting Orange", null) { afficherReporting() })
+        p.addView(elementMenu("⚙️", "Paramètres", null) { afficherParametres() })
+        p.addView(elementMenu("⬇️", "Mise à jour", maj?.let { "Nouvelle : " + it.nom }) { afficherMiseAJour() })
+
+        p.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(1, 0, 1f) })
+        p.addView(View(this).apply {
+            setBackgroundColor(SEPARATEUR)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1))
+        })
+        p.addView(elementMenu("🔒", "Verrouiller", null) { verrouiller() })
+        p.addView(Charte.texte(this, "Version " + BuildConfig.VERSION_NAME, 13f, GRIS).apply { setPadding(dp(20), dp(4), dp(20), dp(18)) })
+        return ScrollView(this).apply {
+            isFillViewport = true
+            setBackgroundColor(Color.WHITE)
+            elevation = dp(12).toFloat()
+            addView(p, FrameLayout.LayoutParams(largeur, ViewGroup.LayoutParams.MATCH_PARENT))
+        }
+    }
+
+    private fun elementMenu(icone: String, titre: String, pastille: String?, action: () -> Unit): View =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(56)
+            setPadding(dp(20), dp(8), dp(16), dp(8))
+            isClickable = true
+            contentDescription = titre
+            background = RippleDrawable(ColorStateList.valueOf(Color.parseColor("#1A022C7B")), null, Charte.arrondi(this@MainActivity, Color.WHITE, 0))
+            addView(Charte.texte(this@MainActivity, icone, 20f).apply { layoutParams = LinearLayout.LayoutParams(dp(40), ViewGroup.LayoutParams.WRAP_CONTENT) })
+            addView(Charte.texte(this@MainActivity, titre, 17f, TEXTE, true).apply { layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) })
+            if (pastille != null) addView(Charte.pastille(this@MainActivity, pastille, Color.WHITE, ORANGE))
+            setOnClickListener { fermerMenu(action) }
+        }
+
+    private fun ouvrirMenu() {
+        val panneau = panneauMenu ?: return
+        val voile = voileMenu ?: return
+        if (menuOuvert) return
+        menuOuvert = true
+        voile.alpha = 0f
+        voile.visibility = View.VISIBLE
+        panneau.visibility = View.VISIBLE
+        panneau.translationX = -(panneau.layoutParams.width.toFloat())
+        panneau.animate().translationX(0f).setDuration(220).start()
+        voile.animate().alpha(1f).setDuration(220).start()
+    }
+
+    /** Ferme le menu puis lance [ensuite] (changement d'écran après l'animation). */
+    private fun fermerMenu(ensuite: (() -> Unit)? = null) {
+        val panneau = panneauMenu
+        val voile = voileMenu
+        menuOuvert = false
+        if (panneau == null || voile == null || panneau.visibility != View.VISIBLE) { ensuite?.invoke(); return }
+        voile.animate().alpha(0f).setDuration(180).start()
+        panneau.animate().translationX(-(panneau.layoutParams.width.toFloat())).setDuration(180).withEndAction {
+            panneau.visibility = View.GONE
+            voile.visibility = View.GONE
+            ensuite?.invoke()
+        }.start()
+    }
+
+    private fun verrouiller() {
+        enFond({ Api.deconnexion(reglages) }) { }
+        reglages.fermerSession()
+        afficherPin()
+    }
+
+    // ------------------------------------------------------------------ Reporting Orange
+
+    private enum class Periode(val libelle: String) { JOUR("Aujourd'hui"), SEMAINE("7 jours"), MOIS("Ce mois"), MOIS_PASSE("Mois dernier") }
+
+    private var periodeReporting = Periode.MOIS
+
+    private fun afficherReporting(periode: Periode = periodeReporting) {
+        ecran = Ecran.REPORTING
+        periodeReporting = periode
+        val (racine, contenu) = page("Reporting Orange", ORANGE)
+        contenu.setPadding(dp(18), dp(12), dp(18), dp(20))
+
+        val aujourdhui = Numeros.aujourdhui()
+        val (du, au) = when (periode) {
+            Periode.JOUR -> aujourdhui to aujourdhui
+            Periode.SEMAINE -> Numeros.decaler(aujourdhui, -6) to aujourdhui
+            Periode.MOIS -> Numeros.debutMois(aujourdhui) to aujourdhui
+            Periode.MOIS_PASSE -> Numeros.debutMois(aujourdhui, -1) to Numeros.decaler(Numeros.debutMois(aujourdhui), -1)
+        }
+
+        // Choix de la période : quatre pastilles
+        contenu.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            Periode.values().forEachIndexed { i, p ->
+                val choisi = p == periode
+                addView(TextView(this@MainActivity).apply {
+                    text = p.libelle
+                    textSize = 13f
+                    gravity = Gravity.CENTER
+                    setTypeface(typeface, Typeface.BOLD)
+                    setTextColor(if (choisi) Color.WHITE else TEXTE)
+                    background = Charte.arrondi(this@MainActivity, if (choisi) ORANGE else Color.WHITE, 20, if (choisi) null else BORDURE)
+                    minHeight = dp(40)
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { if (i > 0) leftMargin = dp(6) }
+                    setOnClickListener { if (!choisi) afficherReporting(p) }
+                })
+            }
+        })
+        contenu.addView(Charte.texte(this, "Vos envois UV et retours comparés au relevé Orange Money importé par l'administrateur (en général le lendemain).", 13f, GRIS)
+            .apply { setPadding(0, dp(10), 0, 0) })
+
+        val zone = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        zone.addView(ProgressBar(this).apply { setPadding(0, dp(24), 0, 0) })
+        contenu.addView(zone)
+        setContentView(racine)
+
+        enFond({ Api.reporting(reglages, du, au) }) { rep ->
+            if (ecran != Ecran.REPORTING || periodeReporting != periode) return@enFond
+            zone.removeAllViews()
+            if (rep.sessionExpiree) { reglages.fermerSession(); afficherPin(rep.message); return@enFond }
+            val json = rep.json
+            if (!rep.ok || json == null) {
+                zone.addView(bandeau(rep.message, ROUGE))
+                zone.addView(Charte.bouton(this, "Réessayer", MARINE).apply { setOnClickListener { afficherReporting(periode) } })
+                return@enFond
+            }
+            remplirReporting(zone, json)
+        }
+    }
+
+    private fun remplirReporting(zone: LinearLayout, json: JSONObject) {
+        val types = json.optJSONObject("types") ?: JSONObject()
+        val controle = json.optJSONObject("controle") ?: JSONObject()
+        val total = listOf("achat", "retrait", "versement").sumOf { types.optJSONObject(it)?.optInt("nombre") ?: 0 }
+        if (total == 0) {
+            zone.addView(Charte.texte(this, "Aucune demande sur cette période.", 16f, GRIS).apply { gravity = Gravity.CENTER; setPadding(0, dp(30), 0, 0) })
+            return
+        }
+
+        // Contrôle Orange : conformes, écarts, absentes, pas encore contrôlées
+        zone.addView(etiquette("CONTRÔLE ORANGE MONEY", 14))
+        zone.addView(Charte.carte(this).apply {
+            (layoutParams as LinearLayout.LayoutParams).topMargin = 0
+            addView(ligneInfo("Conformes au relevé", controle.optInt("conforme").toString(), VERT))
+            addView(ligneInfo("Écarts de montant", controle.optInt("ecart").toString(), if (controle.optInt("ecart") > 0) ROUGE else TEXTE))
+            addView(ligneInfo("Absentes du relevé", controle.optInt("absente").toString(), if (controle.optInt("absente") > 0) ROUGE else TEXTE))
+            addView(ligneInfo("Pas encore contrôlées", controle.optInt("non_controle").toString(), GRIS))
+        })
+
+        // Totaux de la période (demandes non rejetées)
+        zone.addView(etiquette("TOTAUX DE LA PÉRIODE", 16))
+        zone.addView(Charte.carte(this).apply {
+            (layoutParams as LinearLayout.LayoutParams).topMargin = 0
+            listOf(Triple("achat", "Envois UV", ORANGE_FONCE), Triple("retrait", "Retours", MARINE), Triple("versement", "Versements", VERT)).forEach { (cle, libelle, couleur) ->
+                val t = types.optJSONObject(cle) ?: return@forEach
+                addView(ligneInfo("$libelle (${t.optInt("nombre")})", Numeros.montant(t.optLong("montant")), couleur))
+                val details = listOfNotNull(
+                    t.optInt("en_attente").takeIf { it > 0 }?.let { "$it en attente" },
+                    t.optInt("rejetees").takeIf { it > 0 }?.let { "$it rejetée(s)" },
+                ).joinToString(" · ")
+                if (details.isNotEmpty()) addView(Charte.texte(this@MainActivity, details, 12.5f, GRIS).apply { setPadding(0, 0, 0, dp(4)) })
+            }
+        })
+
+        // Anomalies à vérifier avec la tête de pont
+        val anomalies = json.optJSONArray("anomalies")
+        if (anomalies != null && anomalies.length() > 0) {
+            zone.addView(etiquette("À VÉRIFIER AVEC VOTRE TÊTE DE PONT", 16))
+            for (i in 0 until anomalies.length()) {
+                val o = anomalies.getJSONObject(i)
+                zone.addView(Charte.carte(this).apply {
+                    background = Charte.arrondi(this@MainActivity, Color.parseColor("#FDECEC"), 14, BORDURE)
+                    addView(Charte.texte(this@MainActivity, Numeros.montant(o.optLong("montant")), 18f, couleurMontant(o.optString("type")), true))
+                    addView(Charte.texte(this@MainActivity,
+                        DemandeLocale.libelle(o.optString("type")) + " · " + Numeros.libelleJour(o.optString("journee")) + " " + o.optString("heure") +
+                            o.optString("pdv_numero").let { if (it.isBlank() || it == "null") "" else " · " + Numeros.affiche(it) },
+                        14f, GRIS))
+                    controleOrange(o)?.let { (texte, couleur) -> addView(Charte.texte(this@MainActivity, texte, 13f, couleur, true).apply { setPadding(0, dp(4), 0, 0) }) }
+                    addView(Charte.texte(this@MainActivity, "Réf. " + o.optString("reference"), 12.5f, GRIS))
+                })
+            }
+        }
+
+        // Jour par jour : touche un jour pour voir ses demandes
+        val jours = json.optJSONArray("jours")
+        if (jours != null && jours.length() > 0) {
+            zone.addView(etiquette("JOUR PAR JOUR", 16))
+            for (i in 0 until jours.length()) {
+                val j = jours.getJSONObject(i)
+                val date = j.optString("date")
+                zone.addView(Charte.carte(this).apply {
+                    isClickable = true
+                    setOnClickListener { afficherHistorique(date) }
+                    addView(LinearLayout(this@MainActivity).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        addView(Charte.texte(this@MainActivity, Numeros.libelleJour(date), 16f, TEXTE, true).apply { layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) })
+                        val (txt, coul, fond) = when {
+                            j.optInt("anomalies") > 0 -> Triple("${j.optInt("anomalies")} anomalie(s)", ROUGE, Color.parseColor("#FDECEC"))
+                            j.optInt("non_controlees") > 0 -> Triple("Non contrôlé", BRUN, JAUNE_FOND)
+                            j.optInt("conformes") > 0 -> Triple("Conforme", VERT, Color.parseColor("#E3F3EA"))
+                            else -> Triple("", GRIS, Color.TRANSPARENT)
+                        }
+                        if (txt.isNotEmpty()) addView(Charte.pastille(this@MainActivity, txt, coul, fond))
+                    })
+                    listOf(Triple("achat", "Envois UV", ORANGE_FONCE), Triple("retrait", "Retours", MARINE), Triple("versement", "Versements", VERT)).forEach { (cle, libelle, couleur) ->
+                        val m = j.optLong(cle)
+                        if (m > 0) addView(ligneInfo(libelle, Numeros.montant(m), couleur))
+                    }
+                })
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ Paramètres
+
+    private fun afficherParametres() {
+        ecran = Ecran.PARAMETRES
+        val (racine, contenu) = page("Paramètres")
+        contenu.setPadding(dp(18), dp(8), dp(18), dp(20))
+
+        contenu.addView(etiquette("MON COMPTE", 10))
+        val compte = Charte.carte(this).apply { (layoutParams as LinearLayout.LayoutParams).topMargin = 0 }
+        fun remplirCompte() {
+            compte.removeAllViews()
+            compte.addView(ligneInfo("Commercial", reglages.commercial.ifBlank { "—" }))
+            compte.addView(ligneInfo("Numéro CI", reglages.numero.takeIf { it.isNotBlank() }?.let { Numeros.affiche(it) } ?: "—"))
+            compte.addView(ligneInfo("Téléphone de connexion", reglages.telephone.takeIf { it.isNotBlank() }?.let { Numeros.affiche(it) } ?: "—"))
+            compte.addView(ligneInfo("Tête de pont", reglages.teteDePont.ifBlank { "—" }))
+            compte.addView(ligneInfo("PDV du portefeuille", reglages.portefeuille().size.toString()))
+        }
+        remplirCompte()
+        contenu.addView(compte)
+
+        contenu.addView(Charte.bouton(this, "Actualiser mon compte et mon portefeuille", Color.WHITE, MARINE, BORDURE).apply {
+            setOnClickListener {
+                isEnabled = false
+                enFond({ Api.moi(reglages) }) { rep ->
+                    isEnabled = true
+                    if (ecran != Ecran.PARAMETRES) return@enFond
+                    val json = rep.json
+                    when {
+                        rep.sessionExpiree -> { reglages.fermerSession(); afficherPin(rep.message) }
+                        rep.ok && json != null -> {
+                            Api.appliquerProfil(reglages, json)
+                            remplirCompte()
+                            Toast.makeText(this@MainActivity, "Compte à jour.", Toast.LENGTH_SHORT).show()
+                        }
+                        else -> Toast.makeText(this@MainActivity, rep.message, Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+        })
+
+        contenu.addView(etiquette("SÉCURITÉ", 18))
+        contenu.addView(Charte.texte(this, "Le code PIN est demandé à chaque ouverture et après 5 minutes sans utilisation. Pour changer de code PIN ou de téléphone, votre tête de pont réinitialise votre accès : vous recevez un nouveau code par SMS.", 14f, GRIS))
+        contenu.addView(Charte.bouton(this, "Verrouiller maintenant", MARINE).apply { setOnClickListener { verrouiller() } })
+
+        contenu.addView(etiquette("APPLICATION", 18))
+        contenu.addView(Charte.carte(this).apply {
+            (layoutParams as LinearLayout.LayoutParams).topMargin = 0
+            addView(ligneInfo("Version", BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")"))
+            addView(ligneInfo("Caisse", Uri.parse(reglages.url).host ?: reglages.url))
+            val enAttente = FileDemandes.taille(this@MainActivity)
+            addView(ligneInfo("Demandes en attente de réseau", enAttente.toString(), if (enAttente > 0) BRUN else TEXTE))
+        })
+        contenu.addView(Charte.bouton(this, "Rechercher une mise à jour", Color.WHITE, MARINE, BORDURE).apply { setOnClickListener { afficherMiseAJour() } })
+        setContentView(racine)
+    }
+
+    // ------------------------------------------------------------------ Mise à jour de l'application
+
+    private var versionVerifiee = false
+    private var versionDispo: MiseAJour.Version? = null
+    private var apkPret: java.io.File? = null
+    private var sessionInstallation = -1
+    private var etatMaj: TextView? = null
+
+    private fun afficherMiseAJour() {
+        ecran = Ecran.MISE_A_JOUR
+        val (racine, contenu) = page("Mise à jour")
+        contenu.setPadding(dp(18), dp(20), dp(18), dp(20))
+        contenu.addView(Charte.carte(this).apply {
+            (layoutParams as LinearLayout.LayoutParams).topMargin = 0
+            addView(ligneInfo("Version installée", BuildConfig.VERSION_NAME))
+        })
+        val zone = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        zone.addView(ProgressBar(this).apply { setPadding(0, dp(24), 0, 0) })
+        contenu.addView(zone)
+        setContentView(racine)
+
+        enFond({ Api.version(reglages) }) { rep ->
+            if (ecran != Ecran.MISE_A_JOUR) return@enFond
+            zone.removeAllViews()
+            val v = MiseAJour.Version.depuis(rep.json)
+            versionVerifiee = true
+            if (v == null) {
+                zone.addView(bandeau(if (rep.ok) "Réponse de la caisse incomplète : réessayez plus tard." else rep.message, ROUGE))
+                zone.addView(Charte.bouton(this, "Réessayer", MARINE).apply { setOnClickListener { afficherMiseAJour() } })
+                return@enFond
+            }
+            versionDispo = v
+            if (!v.plusRecente) {
+                zone.addView(Icone(this, Icone.Sorte.OK, VERT, 2f).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(72), dp(72)).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = dp(28) }
+                })
+                zone.addView(Charte.texte(this, "Votre application est à jour.", 18f, TEXTE, true).apply { gravity = Gravity.CENTER; setPadding(0, dp(12), 0, 0) })
+                zone.addView(Charte.texte(this, "Dernière version publiée : " + v.nom, 14f, GRIS).apply { gravity = Gravity.CENTER })
+                MiseAJour.nettoyer(this)
+                return@enFond
+            }
+            zone.addView(Charte.carte(this).apply {
+                background = Charte.arrondi(this@MainActivity, Color.parseColor("#EAF1FB"), 14, BORDURE)
+                addView(Charte.texte(this@MainActivity, "Nouvelle version " + v.nom, 20f, MARINE).apply { typeface = Charte.TITRE })
+                addView(Charte.texte(this@MainActivity, "Taille : " + String.format(java.util.Locale.FRANCE, "%.1f", v.taille / 1_048_576.0) + " Mo", 14f, GRIS))
+                if (v.notes.isNotBlank()) addView(Charte.texte(this@MainActivity, v.notes, 14f, TEXTE).apply { setPadding(0, dp(8), 0, 0) })
+            })
+            zone.addView(Charte.texte(this, "Vos demandes et votre code PIN sont conservés. Android vous demandera de confirmer l'installation.", 13.5f, GRIS)
+                .apply { setPadding(0, dp(10), 0, 0) })
+            val barre = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+                max = 100
+                visibility = View.GONE
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(14)).apply { topMargin = dp(16) }
+            }
+            zone.addView(barre)
+            val etat = Charte.texte(this, "", 14.5f, TEXTE, true).apply { setPadding(0, dp(8), 0, 0) }
+            etatMaj = etat
+            zone.addView(etat)
+            val bouton = Charte.bouton(this, if (apkPret?.exists() == true) "Installer" else "Télécharger et installer", ORANGE).apply {
+                minHeight = dp(60)
+                textSize = 18f
+                typeface = Charte.TITRE
+            }
+            bouton.setOnClickListener { lancerMiseAJour(v, bouton, barre, etat) }
+            zone.addView(bouton)
+        }
+    }
+
+    private fun lancerMiseAJour(v: MiseAJour.Version, bouton: Button, barre: ProgressBar, etat: TextView) {
+        val pret = apkPret
+        if (pret != null && pret.exists()) { installerApk(pret, etat); return }
+        bouton.isEnabled = false
+        bouton.alpha = 0.5f
+        barre.visibility = View.VISIBLE
+        barre.progress = 0
+        etat.setTextColor(TEXTE)
+        etat.text = "Téléchargement… 0 %"
+        enFond({
+            MiseAJour.telecharger(applicationContext, v) { pct ->
+                runOnUiThread { barre.progress = pct; etat.text = "Téléchargement… $pct %" }
+            }
+        }) { t ->
+            bouton.isEnabled = true
+            bouton.alpha = 1f
+            val f = t.fichier
+            if (f == null) {
+                barre.visibility = View.GONE
+                etat.setTextColor(ROUGE)
+                etat.text = t.erreur
+                bouton.text = "Réessayer"
+                return@enFond
+            }
+            apkPret = f
+            barre.progress = 100
+            bouton.text = "Installer"
+            installerApk(f, etat)
+        }
+    }
+
+    private fun installerApk(apk: java.io.File, etat: TextView) {
+        if (!MiseAJour.installationAutorisee(this)) {
+            etat.setTextColor(BRUN)
+            etat.text = "Autorisez SYDRACI à installer la mise à jour, puis revenez et touchez « Installer »."
+            AlertDialog.Builder(this)
+                .setTitle("Autorisation nécessaire")
+                .setMessage("Android demande d'autoriser SYDRACI à installer sa mise à jour (une seule fois). Activez « Autoriser cette source », puis revenez dans l'application.")
+                .setPositiveButton("Ouvrir les réglages") { _, _ -> MiseAJour.ouvrirAutorisation(this) }
+                .setNegativeButton("Annuler", null)
+                .show()
+            return
+        }
+        etat.setTextColor(TEXTE)
+        etat.text = "Préparation de l'installation…"
+        try {
+            sessionInstallation = MiseAJour.installer(this, apk)
+        } catch (e: Exception) {
+            etat.setTextColor(ROUGE)
+            etat.text = "Installation impossible (" + e.javaClass.simpleName + ") : réessayez ou appelez votre tête de pont."
+        }
+    }
+
+    /** Réponse de l'installateur d'Android : écran de confirmation à afficher, succès ou échec. */
+    private fun resultatInstallation(intent: Intent) {
+        val id = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1)
+        if (id == -1 || id != sessionInstallation) return
+        val statut = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
+        if (statut == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+            val confirmation = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
+                else @Suppress("DEPRECATION") intent.getParcelableExtra(Intent.EXTRA_INTENT)
+            if (confirmation != null && MiseAJour.sessionAMoi(this, id)) startActivity(confirmation)
+            return
+        }
+        val message = when (statut) {
+            PackageInstaller.STATUS_SUCCESS -> { MiseAJour.nettoyer(this); apkPret = null; "Mise à jour installée." }
+            PackageInstaller.STATUS_FAILURE_ABORTED -> "Installation annulée. Touchez « Installer » pour recommencer."
+            PackageInstaller.STATUS_FAILURE_STORAGE -> "Pas assez de place sur le téléphone : libérez de l'espace puis réessayez."
+            PackageInstaller.STATUS_FAILURE_BLOCKED -> "Installation bloquée par le téléphone (Play Protect ?) : touchez « Plus de détails › Installer quand même », ou appelez votre tête de pont."
+            PackageInstaller.STATUS_FAILURE_CONFLICT, PackageInstaller.STATUS_FAILURE_INCOMPATIBLE ->
+                "Cette version ne peut pas remplacer l'application installée : appelez votre tête de pont."
+            else -> "Installation impossible : " + (intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "erreur inconnue") + "."
+        }
+        if (statut != PackageInstaller.STATUS_SUCCESS && statut != PackageInstaller.STATUS_FAILURE_ABORTED) {
+            // Fichier peut-être en cause : il sera téléchargé à nouveau
+            if (statut != PackageInstaller.STATUS_FAILURE_BLOCKED) { MiseAJour.nettoyer(this); apkPret = null }
+        }
+        val etat = etatMaj
+        if (ecran == Ecran.MISE_A_JOUR && etat != null) {
+            etat.setTextColor(if (statut == PackageInstaller.STATUS_SUCCESS) VERT else ROUGE)
+            etat.text = message
+        } else {
+            Toast.makeText(this, message, Toast.LENGTH_LONG).show()
         }
     }
 
@@ -916,6 +1465,16 @@ class MainActivity : Activity() {
                 setPadding(dp(16), dp(14), dp(16), dp(14))
             }
             if (ecran == Ecran.ACCUEIL) {
+                // Menu latéral : Mes demandes, Reporting Orange, Paramètres, Mise à jour
+                barre.addView(TextView(this).apply {
+                    text = "☰"
+                    textSize = 26f
+                    gravity = Gravity.CENTER
+                    setTextColor(Color.WHITE)
+                    contentDescription = "Ouvrir le menu"
+                    layoutParams = LinearLayout.LayoutParams(dp(44), dp(44)).apply { rightMargin = dp(8) }
+                    setOnClickListener { ouvrirMenu() }
+                })
                 barre.addView(FrameLayout(this).apply {
                     background = Charte.arrondi(this@MainActivity, Color.WHITE, 10)
                     setPadding(dp(3), dp(3), dp(3), dp(3))

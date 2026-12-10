@@ -21,6 +21,20 @@ Application des commerciaux (CI) : demandes d'**Achat UV** et de **Retrait** pou
 5. **Envoyée ✓** : référence de la caisse, SMS parti chez la tête de pont → **Terminé**.
 6. **Mes demandes du jour** : totaux achats / retraits et statut de chaque demande (en attente, validée, rejetée + motif).
 
+## Menu latéral (version 1.5)
+
+Bouton **☰** en haut de l'accueil :
+- **Mes demandes** : demandes d'un jour (flèches ‹ › pour les jours précédents), statut et résultat du contrôle Orange.
+- **Reporting Orange** : aujourd'hui, 7 jours, ce mois ou le mois dernier : totaux par type, contrôle avec le relevé
+  Orange Money importé par l'administrateur (conformes, écarts de montant, absentes, pas encore contrôlées),
+  demandes à vérifier et récapitulatif jour par jour (un jour touché ouvre ses demandes).
+- **Paramètres** : compte (commercial, numéro CI, téléphone, tête de pont, portefeuille), actualiser le compte,
+  verrouiller, version de l'application.
+- **Mise à jour** : compare la version installée à celle publiée dans la caisse, télécharge l'APK, vérifie son
+  empreinte SHA-256 puis le confie à l'installateur d'Android (`PackageInstaller`) ; le commercial confirme.
+  La première fois, Android demande d'autoriser SYDRACI à installer des applications. Un bandeau sur l'accueil
+  signale une nouvelle version. Les demandes en file et le code PIN sont conservés.
+
 ## Répertoire du commercial
 
 La permission « Contacts » (`READ_CONTACTS`) n'est demandée **que** lorsque le commercial touche « Contacts »
@@ -49,6 +63,8 @@ partent avec la demande. Seuls les numéros maliens valides sont proposés (`+22
 | GET | `/api/commercial/demandes?date=AAAA-MM-JJ` | `Bearer <session>` | demandes du commercial ce jour-là |
 | POST | `/api/commercial/demandes` | `Bearer <session>` | `{type: achat\|retrait, pdv_numero, nom_contact, montant, client_id, cree_le, petit_montant_confirme}` |
 | POST | `/api/commercial/deconnexion` | `Bearer <session>` | ferme la session |
+| GET | `/api/commercial/reporting?du=&au=` | `Bearer <session>` | reporting Orange de la période (31 jours au plus ; défaut : du 1er du mois à aujourd'hui) |
+| GET | `/api/commercial/version` | aucune | dernière version publiée : `{version_code, version_name, notes, taille, sha256, url}` |
 
 Réponses JSON `{ok, error?, code?}` ; les messages d'erreur sont en français et affichés tels quels.
 
@@ -61,7 +77,12 @@ cd commercial-android
 export JAVA_HOME=/c/Users/MAI/android-outils/jdk-17.0.21.1+2
 ./gradlew assembleRelease     # APK signé : app/build/outputs/apk/release/app-release.apk
 ./gradlew assembleDebug       # APK de test
+./gradlew publierCaisse -Pnotes="Ce qui change"   # APK signé copié dans public/telechargements + SydraciCommercial.json
 ```
+
+**Publier une mise à jour** : augmenter `versionCode` / `versionName`, lancer `publierCaisse` (refuse un APK non signé),
+committer `public/telechargements/SydraciCommercial.apk` et `SydraciCommercial.json`, déployer la caisse :
+les téléphones voient la nouvelle version dans le menu *Mise à jour*.
 
 Signature : clé propre à SYDRACI, `C:\Users\MAI\Documents\MesProjets\cles-android\sydraci-commercial.jks`,
 mots de passe dans `sydraci-keystore.properties` (même dossier, **hors du dépôt git** ; variable
